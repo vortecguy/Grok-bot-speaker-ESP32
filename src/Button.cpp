@@ -24,9 +24,21 @@ uint32_t lastRead = 0;
 // K2, the middle key, on the expander; the BOOT key does the same.
 bool readKey() {
     static bool key = false;
+    static uint16_t lastLevels = 0xFFFF;
+    static bool lastBoot = false;
     uint16_t levels;
-    if (expander::read(levels)) key = !(levels & (1u << board::EXIO_KEY2));
-    return key || digitalRead(board::BOOT_KEY) == LOW;
+    if (expander::read(levels)) {
+        key = !(levels & (1u << board::EXIO_KEY2));
+        // Every key's changes, to tell the board's keys apart (diagnostics).
+        const uint16_t changed = (levels ^ lastLevels) & 0x0E00;  // K1-K3 (EXIO9-11)
+        for (int b = 9; b <= 11; b++)
+            if (changed & (1u << b)) Serial.printf("[keys] EXIO%d %s\n", b, levels & (1u << b) ? "high" : "low");
+        lastLevels = levels;
+    }
+    const bool boot = digitalRead(board::BOOT_KEY) == LOW;
+    if (boot != lastBoot) Serial.printf("[keys] BOOT %s\n", boot ? "down" : "up");
+    lastBoot = boot;
+    return key || boot;
 }
 
 }  // namespace
