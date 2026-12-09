@@ -375,7 +375,10 @@ void onTap() {
 void handleButton() {
     // A tap that must act at once, without waiting to see whether a second tap follows.
     const bool tapNow = assistant::ringing() || intercomBusy();
-    switch (button::poll(tapNow)) {
+    const button::Event e = button::poll(tapNow);
+    static const char* const names[] = {"", "tap", "double tap", "hold", "long hold"};
+    if (e != button::Event::None) Serial.printf("[button] %s\n", names[(int)e]);
+    switch (e) {
         case button::Event::Tap: onTap(); break;
         case button::Event::DoubleTap:
             if (ready()) toggleMute();
@@ -499,7 +502,8 @@ void loop() {
     // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
-    // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "r" logs the expander and codec registers.
+    // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "r" logs the expander and codec registers;
+// "u" mutes or unmutes the microphone, as a double tap does.
     while (Serial.available()) {
         const int c = Serial.read();
         if (c == 't' && ready() && !grok::active()) talk();
@@ -517,6 +521,7 @@ void loop() {
             else Serial.printf("[intercom] no device matches '%s' (online: %s)\n", who.c_str(), intercom::devices().c_str());
         }
         if (c == 'm') micLogUntil = millis() + 5000;
+        if (c == 'u' && ready()) toggleMute();
         if (c == 'c') audio::chime(audio::Chime::Attention);
         if (c == 'r') {
             expander::dump();
