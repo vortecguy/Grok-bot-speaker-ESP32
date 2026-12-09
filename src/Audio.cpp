@@ -1,7 +1,13 @@
 // ES8311 set-up follows Espressif's es8311 component (esp-bsp / esp-idf examples, Apache-2.0): reset, MCLK from
-// its pin at 256 x 16 kHz, slave I2S with 16-bit words, DAC and output stage powered. The I2S side uses the
-// legacy driver of the Arduino ESP32 core 2.x.
+// its pin at 256 x 16 kHz, slave I2S with 16-bit words, DAC and output stage powered. On this board the ES8311
+// only plays; the microphones come through the ES7210, set up as in Espressif's esp_codec_dev es7210.c
+// (Apache-2.0): slave, standard I2S, 16-bit, MIC1 in the left slot and MIC2 in the right. Both share the ESP32's
+// one full-duplex I2S port, which is the clock master. The I2S side uses the legacy driver of the Arduino ESP32
+// core 2.x.
 #include "Audio.h"
+
+#include "Board.h"
+#include "Expander.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -13,9 +19,11 @@
 namespace audio {
 namespace {
 
-constexpr uint8_t CODEC = 0x18;
-constexpr int PIN_MCLK = 17, PIN_BCLK = 18, PIN_WS = 21, PIN_DOUT = 15, PIN_DIN = 16;
-constexpr int PIN_AMP = 1;  // speaker amplifier, low = on
+constexpr uint8_t CODEC = board::ES8311_ADDR;
+constexpr uint8_t ADC = board::ES7210_ADDR;
+constexpr uint8_t MIC_GAIN = 10;  // ES7210 PGA, 3 dB steps: 30 dB
+constexpr int PIN_MCLK = board::I2S_MCLK, PIN_BCLK = board::I2S_BCLK, PIN_WS = board::I2S_WS,
+              PIN_DOUT = board::I2S_DOUT, PIN_DIN = board::I2S_DIN;
 constexpr i2s_port_t PORT = I2S_NUM_0;
 
 constexpr uint32_t RING = RATE * 60;           // one minute of queued speech, in PSRAM (1.9 MB)
@@ -38,6 +46,25 @@ volatile uint8_t outLevel = 0;
 
 // DAC volume (register 0x32, 0.5 dB steps, 0xBF = 0 dB): 100% is 0 dB, each percent 0.3 dB less (1% = -30 dB).
 uint8_t volumeReg(uint8_t percent) { return percent == 0 ? 0 : 0xBF - (100 - percent) * 60 / 100; }
+
+void amp(bool on) { expander::setAmp(on); }
+
+bool writeTo(uint8_t addr, uint8_t reg, uint8_t v) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    Wire.write(v);
+    return Wire.endTransmission() == 0;
+}
+
+uint8_t readFrom(uint8_t addr, uint8_t reg) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(addr, (uint8_t)1) != 1) return 0;
+    return Wire.read();
+}
+
+bool adcWrite(uint8_t reg, uint8_t v) { return writeTo(ADC, reg, v); }
+void adcUpdate(uint8_t reg, uint8_t mask, uint8_t v) { adcWrite(reg, (readFrom(ADC, reg) & ~mask) | (v & mask)); }
 
 bool write(uint8_t reg, uint8_t v) {
     Wire.beginTransmission(CODEC);
@@ -68,16 +95,64 @@ bool codecInit() {
     write(0x07, read(0x07) & 0xC0);
     write(0x08, 0xFF);
     write(0x09, 0x0C);  // serial in: I2S, 16-bit
-    write(0x0A, 0x0C);  // serial out: I2S, 16-bit
+    write(0x0A, 0x4C);  // serial out: I2S, 16-bit, muted (the ES7210 sends the microphones)
     write(0x0D, 0x01);  // analog power up
     write(0x0E, 0x02);  // PGA and ADC modulator on
     write(0x12, 0x00);  // DAC on
     write(0x13, 0x10);  // output to the headphone/amp driver
     write(0x1C, 0x6A);  // ADC: equaliser bypass, DC offset removed
     write(0x37, 0x08);  // DAC equaliser bypass
-    write(0x14, 0x1A);  // analog microphone in, PGA on
-    write(0x16, 0x07);  // microphone gain 42 dB
-    write(0x17, 0x00);  // ADC muted until the microphone is turned on
+    return true;
+}
+
+// ADC mute (registers 0x14/0x15, two bits each), as Espressif's driver does it.
+void adcMute(bool mute) {
+    adcUpdate(0x14, 0x03, mute ? 0x03 : 0x00);
+    adcUpdate(0x15, 0x03, mute ? 0x03 : 0x00);
+}
+
+// MIC1 and MIC2 powered, with the gain; MIC3 (the speaker loopback) and MIC4 off.
+void adcSelectMics() {
+    for (uint8_t r = 0x43; r <= 0x46; r++) adcUpdate(r, 0x10, 0x00);
+    adcWrite(0x4B, 0xFF);
+    adcWrite(0x4C, 0xFF);
+    adcUpdate(0x01, 0x0B, 0x00);  // MIC1/2 clocks on
+    adcWrite(0x4B, 0x00);         // MIC1/2 bias, ADC and PGA powered
+    for (uint8_t r = 0x43; r <= 0x44; r++) {
+        adcUpdate(r, 0x10, 0x10);
+        adcUpdate(r, 0x0F, MIC_GAIN);
+    }
+    adcWrite(0x12, 0x00);  // two channels: plain I2S, no TDM
+}
+
+bool adcInit() {
+    if (!adcWrite(0x00, 0xFF)) return false;  // reset
+    adcWrite(0x00, 0x41);
+    adcWrite(0x01, 0x3F);  // clocks off while setting up
+    adcWrite(0x09, 0x30);  // chip state cycle
+    adcWrite(0x0A, 0x30);  // power-on state cycle
+    adcWrite(0x23, 0x2A);  // high-pass filters
+    adcWrite(0x22, 0x0A);
+    adcWrite(0x20, 0x0A);
+    adcWrite(0x21, 0x2A);
+    adcUpdate(0x08, 0x01, 0x00);  // slave
+    adcWrite(0x40, 0x43);         // analog: VDDA 3.3 V, VMID 5 kOhm start
+    adcWrite(0x41, 0x70);         // MIC1/2 bias 2.87 V
+    adcWrite(0x42, 0x70);         // MIC3/4 bias 2.87 V
+    adcWrite(0x07, 0x20);         // OSR
+    adcWrite(0x02, 0xC1);         // MCLK 4.096 MHz at 16 kHz: adc_div 1, doubler, DLL
+    adcSelectMics();
+    const uint8_t clocks = readFrom(ADC, 0x01);
+    adcWrite(0x11, (readFrom(ADC, 0x11) & 0x1C) | 0x60);  // 16-bit, standard I2S
+    // Start.
+    adcWrite(0x01, clocks);
+    adcWrite(0x06, 0x00);  // power up
+    adcWrite(0x40, 0x43);
+    for (uint8_t r = 0x47; r <= 0x4A; r++) adcWrite(r, 0x08);
+    adcSelectMics();
+    adcWrite(0x40, 0x43);
+    adcWrite(0x00, 0x71);
+    adcWrite(0x00, 0x41);
     return true;
 }
 
@@ -94,7 +169,7 @@ void writeSilence(int ms) {
 
 void ampOff() {
     writeSilence(120);  // flush the DMA buffers before the amplifier goes off
-    digitalWrite(PIN_AMP, HIGH);
+    amp(false);
     i2s_zero_dma_buffer(PORT);
     ampOn = false;
     outLevel = 0;
@@ -131,7 +206,7 @@ void player(void*) {
                 continue;
             }
             waiting = false;
-            digitalWrite(PIN_AMP, LOW);
+            amp(true);
             ampOn = true;
             writeSilence(50);  // let the amplifier wake before the first word
         }
@@ -195,8 +270,7 @@ void tone(float hz, int ms, float amp) {
 }  // namespace
 
 bool begin() {
-    pinMode(PIN_AMP, OUTPUT);
-    digitalWrite(PIN_AMP, HIGH);
+    amp(false);
     ring = (int16_t*)ps_malloc(RING * sizeof(int16_t));
     if (!ring) return false;
 
@@ -224,7 +298,8 @@ bool begin() {
 
     if (!codecInit()) return false;
     write(0x32, volumeReg(volume));
-    write(0x17, micOn ? 0xBF : 0x00);
+    if (!adcInit()) Serial.println("[audio] ES7210 (microphones) not answering");
+    adcMute(!micOn);
     xTaskCreatePinnedToCore(player, "speaker", 4096, nullptr, 5, nullptr, 0);
     ready = true;
     return true;
@@ -237,7 +312,7 @@ void setVolume(uint8_t percent) {
 
 void setMic(bool on) {
     micOn = on;
-    if (ready) write(0x17, on ? 0xBF : 0x00);  // ADC volume 0 dB, or muted
+    if (ready) adcMute(!on);
 }
 
 size_t readMic(int16_t* stereo, size_t frames, uint32_t waitMs) {

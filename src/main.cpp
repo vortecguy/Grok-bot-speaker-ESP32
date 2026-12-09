@@ -1,16 +1,15 @@
-// Grok Bot: a "Hey Grok" voice assistant on the Freenove FNK0104N (ESP32-S3, 3.5" 480x320 landscape).
+// Grok Bot Speaker: a "Hey Grok" voice assistant on the Waveshare ESP32-S3-AUDIO-Board, with a button and a
+// status light instead of a screen.
 //
-// Start-up: no saved WiFi -> setup hotspot "GrokBot-xxxxxx" with a QR code to join it (WiFiManager). Once online,
-// with no xAI API key saved, the screen shows a QR code for the device's own settings page, where the key is
-// pasted ("sign in"). The settings stay at http://<ip>/ and http://grokbot.local/. Hold the screen 6 s to reopen
+// Start-up: no saved WiFi -> setup hotspot "GrokBot-xxxxxx" (WiFiManager). Once online, the xAI API key is pasted
+// on the device's own settings page ("sign in"), at http://<ip>/ and http://grokbot.local/.
+//
+// Button: tap to talk (while Grok talks: stop it and listen; also stops a ringing alarm, hangs up a drop-in and
+// sends a recording announcement). Hold 1 s hangs up. Double tap mutes/unmutes the microphone. Hold 6 s reopens
 // the setup hotspot.
-//
-// Touch: the microphone (top left) mutes/unmutes. The agent starts a conversation without the wake word; while
-// Grok is talking, a tap stops it and listens; holding the agent for a second hangs up.
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
-#include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <WiFiManager.h>
@@ -22,25 +21,23 @@
 #include "Audio.h"
 #include "Calendar.h"
 #include "Config.h"
+#include "Expander.h"
 #include "Grok.h"
 #include "Home.h"
 #include "Intercom.h"
-#include "Tuya.h"
-#include "Panel.h"
+#include "Button.h"
+#include "Light.h"
 #include "RootCAs.h"
-#include "Touch.h"
-#include "Ui.h"
+#include "Tuya.h"
 #include "Wake.h"
 
-// 16 KB for loop(): TLS for the key check and drawing share it.
+// 16 KB for loop(): TLS for the key check needs it.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 namespace {
 
-GFXcanvas16* frame = nullptr;
-U8G2_FOR_ADAFRUIT_GFX u8;
 WiFiManager wm;
-String apName, apPass;
+String apName;
 
 bool portalByUser = false;  // the hotspot was opened on purpose (long press / no WiFi saved)
 bool online = false;        // onConnected() has run for the current connection
@@ -49,11 +46,6 @@ enum class KeyState : uint8_t { Unknown, Ok, Rejected };
 KeyState keyState = KeyState::Unknown;
 bool keyCheckPending = false;
 
-String notice;               // a short message in place of the status line
-uint32_t noticeUntil = 0;
-uint32_t lastHash = 0;
-uint32_t lastFrameMs = 0;
-bool forceFull = true;
 
 // ---- Settings page ---------------------------------------------------------------------------------------------
 WiFiManagerParameter pIntro(
@@ -62,19 +54,16 @@ WiFiManagerParameter pIntro(
     "api.x.ai. Usage is billed to that xAI account.</p>");
 WiFiManagerParameter pKey("key", "xAI API key", "", 160, "type='password' placeholder='leave blank to keep the saved key'");
 WiFiManagerParameter pSignOut("signout", "Sign out: type 1 to remove the saved key", "", 1);
-WiFiManagerParameter pName("name", "Agent name (shown on the screen)", "", 24);
+WiFiManagerParameter pName("name", "Agent name", "", 24);
 WiFiManagerParameter pVoice("voice", "Voice (ara, eve, rex, sal, leo, ...)", "", 16);
 WiFiManagerParameter pPersona("persona", "Extra instructions for Grok (optional)", "", 300);
 WiFiManagerParameter pFollow("follow", "Discussion mode: keep listening this many seconds after an answer (0 = off)", "", 2);
 WiFiManagerParameter pWake("wake", "Listen for \"Hey Grok\" (1 = yes; heard on the device only)", "", 1);
 WiFiManagerParameter pChimes("chimes", "Tones when listening starts and ends (1 = yes)", "", 1);
-WiFiManagerParameter pCaptions("captions", "Show what Grok says on the screen (1 = yes)", "", 1);
 WiFiManagerParameter pSearch("search", "Let Grok search the web and X (1 = yes)", "", 1);
 WiFiManagerParameter pVol("vol", "Speaker volume %", "", 3);
-WiFiManagerParameter pBright("bright", "Brightness %", "", 3);
 WiFiManagerParameter pTz("tz", "Time zone (POSIX). US Central = CST6CDT,M3.2.0,M11.1.0; Eastern = EST5EDT,M3.2.0,M11.1.0", "", 63);
 WiFiManagerParameter pH24("h24", "24-hour clock (1 = yes)", "", 1);
-WiFiManagerParameter pFlip("flip", "Turn the picture upside down (1 = yes)", "", 1);
 WiFiManagerParameter pCalIntro(
     "<hr><p><b>Calendar:</b> in Google Calendar on a computer, open Settings, pick the calendar under "
     "<i>Settings for my calendars</i>, and copy <i>Secret address in iCal format</i>. Grok Bot reads it every "
@@ -122,13 +111,10 @@ void fillParams() {
     setNum(pFollow, config.followUpSec);
     setNum(pWake, config.wakeWord);
     setNum(pChimes, config.chimes);
-    setNum(pCaptions, config.captions);
     setNum(pSearch, config.webSearch);
     setNum(pVol, config.volume);
-    setNum(pBright, config.brightness);
     pTz.setValue(config.timezone.c_str(), pTz.getValueLength());
     setNum(pH24, config.use24h);
-    setNum(pFlip, config.flip);
     pCal.setValue("", pCal.getValueLength());  // secrets are never echoed into the page
     setNum(pLead, config.meetingLeadMin);
     pTuyaDc.setValue(config.tuyaRegion.c_str(), pTuyaDc.getValueLength());
@@ -192,15 +178,12 @@ void onSaveParams() {
     config.followUpSec = clampInt(pFollow.getValue(), 0, 60, config.followUpSec);
     config.wakeWord = clampInt(pWake.getValue(), 0, 1, config.wakeWord);
     config.chimes = clampInt(pChimes.getValue(), 0, 1, config.chimes);
-    config.captions = clampInt(pCaptions.getValue(), 0, 1, config.captions);
     config.webSearch = clampInt(pSearch.getValue(), 0, 1, config.webSearch);
     config.volume = clampInt(pVol.getValue(), 0, 100, config.volume);
-    config.brightness = clampInt(pBright.getValue(), 5, 100, config.brightness);
     String tz = pTz.getValue();
     tz.trim();
     if (tz.length()) config.timezone = tz;
     config.use24h = clampInt(pH24.getValue(), 0, 1, config.use24h);
-    config.flip = clampInt(pFlip.getValue(), 0, 1, config.flip);
     String cal = pCal.getValue();
     cal.trim();
     if (cal == "-") config.calendarUrl = "";
@@ -239,28 +222,11 @@ void onSaveParams() {
     tuya::configure(config.tuyaRegion, config.tuyaId, config.tuyaSecret);
 
     audio::setVolume(config.volume);
-    panel::setBrightness(config.brightness);
     applyMic();
     setenv("TZ", config.timezone.c_str(), 1);
     tzset();
     fillParams();  // never echo the key back into the page
-    forceFull = true;
     Serial.println("[setup] settings saved");
-}
-
-// The setup hotspot's password: 10 random characters, made once and kept in NVS, shown on the screen.
-String hotspotPassword() {
-    Preferences p;
-    p.begin("grokbot", false);
-    String pass = p.getString("appass", "");
-    if (pass.length() != 10) {
-        static const char alphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no 0/o, 1/l/i: easy to read
-        pass = "";
-        for (int i = 0; i < 10; i++) pass += alphabet[esp_random() % (sizeof alphabet - 1)];
-        p.putString("appass", pass);
-    }
-    p.end();
-    return pass;
 }
 
 // ---- Grok -------------------------------------------------------------------------------------------------------
@@ -283,7 +249,7 @@ KeyState checkKey(const String& key) {
 
 String instructions() {
     String s = "You are " + config.agentName +
-               ", a friendly voice assistant built into a small desk display with a speaker and a microphone. "
+               ", a friendly voice assistant built into a small smart speaker with a microphone, a button and a light. "
                "Everything you say is spoken aloud, so talk naturally and keep answers short: one to three sentences "
                "unless the user asks for more. Don't use lists, markdown, links or emoji. After you answer, the user "
                "can reply without saying the wake word.";
@@ -303,10 +269,8 @@ String instructions() {
     return s;
 }
 
-void showNotice(const String& s, uint32_t ms = 3500) {
-    notice = s;
-    noticeUntil = millis() + ms;
-}
+// A short message the screen used to show. Logged for now; to be spoken (clips or tones) in step 4 of BRIEF.md.
+void showNotice(const String& s) { Serial.printf("[notice] %s\n", s.c_str()); }
 
 bool canTalk() {
     return !config.muted && config.hasKey() && keyState != KeyState::Rejected && WiFi.status() == WL_CONNECTED &&
@@ -315,7 +279,7 @@ bool canTalk() {
 
 // Starts a conversation; with a prompt, Grok speaks first (a reminder or meeting announcement).
 void talk(const String& prompt = String()) {
-    if (config.muted) return showNotice("The microphone is off. Tap it to turn it on");
+    if (config.muted) return showNotice("The microphone is off. Double-tap the button to turn it on");
     if (!config.hasKey() || keyState == KeyState::Rejected) return showNotice("Sign in first");
     if (WiFi.status() != WL_CONNECTED) return showNotice("No internet connection");
     if (intercomBusy()) return;
@@ -334,11 +298,11 @@ void talk(const String& prompt = String()) {
     grok::start(s);
 }
 
-bool onMainScreen();
+bool ready();
 
 // The alarm's voice: "Your eggs timer is done", in a new conversation or the open one.
 bool alarmSpeak(const String& prompt) {
-    if (!canTalk() || !onMainScreen()) return false;
+    if (!canTalk() || !ready()) return false;
     if (!grok::active()) {
         talk(prompt);
         return true;
@@ -358,7 +322,6 @@ void onConnected() {
     if (MDNS.begin("grokbot")) MDNS.addService("http", "tcp", 80);
     wm.startWebPortal();
     keyCheckPending = config.hasKey();
-    forceFull = true;
 }
 
 void openHotspot() {
@@ -367,8 +330,7 @@ void openHotspot() {
     wm.stopWebPortal();
     wm.setConfigPortalTimeout(600);
     portalByUser = true;
-    wm.startConfigPortal(apName.c_str(), apPass.c_str());
-    forceFull = true;
+    wm.startConfigPortal(apName.c_str(), nullptr);
 }
 
 // Retries the saved network every 20 s while offline and no setup hotspot is open.
@@ -382,220 +344,78 @@ void keepWifi() {
     WiFi.begin();
 }
 
-// ---- Touch ------------------------------------------------------------------------------------------------------
+// ---- Button -----------------------------------------------------------------------------------------------------
 
-bool onMainScreen() {
+// Online, signed in and not on the setup hotspot: what the display units call the main screen.
+bool ready() {
     return online && config.hasKey() && keyState != KeyState::Rejected && !wm.getConfigPortalActive();
 }
 
-void onTap(int16_t x, int16_t y) {
-    if (assistant::ringing()) return assistant::dismiss();  // any tap stops the alarm
-    // During a drop-in a tap anywhere hangs up; while recording an announcement it sends it.
+void toggleMute() {
+    config.muted = !config.muted;
+    config.save();
+    applyMic();
+    if (config.muted) grok::end();
+    Serial.printf("[mic] %s\n", config.muted ? "muted" : "on");
+}
+
+void onTap() {
+    if (assistant::ringing()) return assistant::dismiss();  // stops the alarm
+    // During a drop-in a tap hangs up; while recording an announcement it sends it.
     if (intercom::call() != intercom::Call::None) return intercom::hangUp();
     const intercom::Rec r = intercom::recording();
     if (r == intercom::Rec::Waiting || r == intercom::Rec::Recording) return intercom::stopRecording();
-    if (!onMainScreen()) return;
-    if (ui::inMic(x, y)) {
-        config.muted = !config.muted;
-        config.save();
-        applyMic();
-        if (config.muted) grok::end();
-        Serial.printf("[mic] %s\n", config.muted ? "muted" : "on");
-    } else if (ui::inAgent(x, y)) {
-        if (!grok::active()) assistant::dismiss();  // clears a leftover alert line
-        if (grok::state() == grok::State::Speaking) grok::interrupt();
-        else if (!grok::active()) talk();
+    if (!ready()) return;
+    if (!grok::active()) assistant::dismiss();  // clears a leftover alert
+    if (grok::state() == grok::State::Speaking) grok::interrupt();
+    else if (!grok::active()) talk();
+}
+
+void handleButton() {
+    // A tap that must act at once, without waiting to see whether a second tap follows.
+    const bool tapNow = assistant::ringing() || intercomBusy();
+    switch (button::poll(tapNow)) {
+        case button::Event::Tap: onTap(); break;
+        case button::Event::DoubleTap:
+            if (ready()) toggleMute();
+            break;
+        case button::Event::Hold:
+            if (intercom::call() != intercom::Call::None) intercom::hangUp();
+            else if (grok::active()) grok::end();
+            break;
+        case button::Event::LongHold: openHotspot(); break;
+        case button::Event::None: break;
     }
 }
 
-void handleTouch() {
-    static bool wasDown = false, longDone = false;
-    static uint32_t downMs = 0;
-    static int16_t x0 = 0, y0 = 0;
-    const bool down = touch::pressed();
-    if (down) {
-        if (!wasDown) {
-            touch::position(config.flip, x0, y0);
-            downMs = millis();
-            longDone = false;
-        }
-        const uint32_t held = millis() - downMs;
-        if (!longDone && held > 1000 && intercom::call() != intercom::Call::None) {
-            longDone = true;
-            intercom::hangUp();
-        } else if (!longDone && held > 1000 && grok::active() && ui::inAgent(x0, y0)) {
-            longDone = true;
-            grok::end();
-        } else if (!longDone && held > 6000) {
-            longDone = true;
-            openHotspot();
-        }
-    } else if (wasDown && !longDone && millis() - downMs < 800) {
-        onTap(x0, y0);
-    }
-    wasDown = down;
-}
+// ---- Light ------------------------------------------------------------------------------------------------------
 
-// ---- Screen -----------------------------------------------------------------------------------------------------
-
-void render() {
-    const uint32_t now = millis();
-    const bool busy = grok::active();
-    if (now - lastFrameMs < (busy ? 33u : 66u)) return;
-    lastFrameMs = now;
-
-    static String clock, status, caption, qr, line1, line2, line3, title, timers;
-    static uint32_t capVersion = ~0u;
-    static size_t captionLen = 0;
-    ui::View v;
-    if (wm.getConfigPortalActive() && (portalByUser || WiFi.status() != WL_CONNECTED)) {
-        v.screen = ui::Screen::Hotspot;
-        qr = "WIFI:T:WPA;S:" + apName + ";P:" + apPass + ";;";
-        title = "Set up WiFi";
-        line1 = "Scan to join the setup hotspot " + apName + ".";
-        line2 = "Password: " + apPass;
-        line3 = "Then choose your WiFi on the page that opens (or browse to 10.42.0.1).";
-    } else if (!online) {
-        v.screen = ui::Screen::Connecting;
-        title = "Connecting to WiFi";
-        line1 = "Hold the screen 6 seconds for WiFi setup";
-    } else if (!config.hasKey() || keyState == KeyState::Rejected) {
-        v.screen = ui::Screen::SignIn;
-        const String url = "http://" + WiFi.localIP().toString() + "/param";
-        qr = url;
-        title = "Sign in to Grok";
-        line1 = "Scan with your phone, or open " + url;
-        line2 = keyState == KeyState::Rejected ? "xAI rejected the saved API key. Paste a new one."
-                                               : "Paste an xAI API key from console.x.ai.";
-        line3 = "The key stays on this device.";
-    } else {
-        v.screen = ui::Screen::Main;
-        v.mic = config.muted ? ui::Mic::Muted : busy ? ui::Mic::Live : ui::Mic::Idle;
-        const grok::State s = grok::state();
-        switch (s) {
-            case grok::State::Idle: v.agent = ui::Agent::Idle; break;
-            case grok::State::Connecting:  // the microphone is already capturing: show it as listening
-            case grok::State::Listening: v.agent = ui::Agent::Listening; break;
-            case grok::State::Thinking: v.agent = ui::Agent::Thinking; break;
-            case grok::State::Speaking: v.agent = ui::Agent::Speaking; break;
-            case grok::State::Error: v.agent = ui::Agent::Error; break;
-        }
-        v.name = config.agentName.c_str();
-        static String peerName;
-        const intercom::Call call = intercom::call();
-        const intercom::Rec rec = intercom::recording();
-        static String alertLine;
-        alertLine = assistant::alertLine();
-        timers = assistant::timersText();
-        v.timers = timers.c_str();
-        v.alert = assistant::ringing();
-        if (call != intercom::Call::None) {
-            peerName = intercom::peer();
-            v.name = peerName.c_str();
-            v.mic = config.muted ? ui::Mic::Muted : ui::Mic::Live;
-            v.agent = call == intercom::Call::Calling ? ui::Agent::Thinking
-                      : intercom::hearingPeer()       ? ui::Agent::Speaking
-                                                      : ui::Agent::Listening;
-        } else if (rec == intercom::Rec::Waiting || rec == intercom::Rec::Recording) {
-            v.mic = ui::Mic::Live;
-            v.agent = ui::Agent::Listening;
-        } else if (rec == intercom::Rec::Sending) {
-            v.agent = ui::Agent::Thinking;
-        } else if (intercom::playingAnnouncement()) {
-            peerName = intercom::announcementFrom();
-            v.name = peerName.c_str();
-            v.agent = ui::Agent::Speaking;
-        }
-        if ((int32_t)(noticeUntil - now) > 0) status = notice;
-        else if (call == intercom::Call::Calling) status = "Dropping in on " + peerName + "...";
-        else if (call == intercom::Call::Live) status = "Drop-in with " + peerName + "  -  tap to hang up";
-        else if (rec == intercom::Rec::Pending || rec == intercom::Rec::Waiting) status = "Say your announcement";
-        else if (rec == intercom::Rec::Recording) status = "Recording...  tap to send";
-        else if (rec == intercom::Rec::Sending) status = "Sending the announcement...";
-        else if (intercom::playingAnnouncement()) status = "Announcement from " + peerName;
-        else if (alertLine.length() && (s == grok::State::Idle || s == grok::State::Error)) status = alertLine;
-        else if (s == grok::State::Error) status = grok::errorText();
-        else if (s == grok::State::Connecting || s == grok::State::Listening) status = "Listening...";
-        else if (s == grok::State::Thinking) status = "Thinking...";
-        else if (s == grok::State::Speaking) status = "";
-        else if (config.muted) status = "Microphone off";
-        else if (WiFi.status() != WL_CONNECTED) status = "No internet connection";
-        else status = config.wakeWord ? "Say \"Hey Grok\" or tap me" : "Tap me to talk";
-        if (config.captions && s == grok::State::Speaking && rec == intercom::Rec::None) {
-            const String c = grok::caption();  // grows as the speech plays
-            if (grok::captionVersion() != capVersion || c.length() != captionLen) {
-                capVersion = grok::captionVersion();
-                captionLen = c.length();
-                caption = ui::printable(c);
-            }
-        } else {
-            caption = "";
-        }
-        v.caption = caption.c_str();
-        v.micLevel = wake::level() / 255.0f;
-        v.outLevel = audio::level() / 255.0f;
-        const time_t t = time(nullptr);
-        if (t > 1700000000) {
-            struct tm lt;
-            localtime_r(&t, &lt);
-            char b[12];
-            if (config.use24h) snprintf(b, sizeof b, "%02d:%02d", lt.tm_hour, lt.tm_min);
-            else snprintf(b, sizeof b, "%d:%02d %s", lt.tm_hour % 12 ? lt.tm_hour % 12 : 12, lt.tm_min, lt.tm_hour < 12 ? "AM" : "PM");
-            clock = b;
-        } else {
-            clock = "";
-        }
+void updateLight() {
+    using light::State;
+    if (wm.getConfigPortalActive() && (portalByUser || WiFi.status() != WL_CONNECTED)) return light::show(State::Setup);
+    if (!online || WiFi.status() != WL_CONNECTED) return light::show(State::Error);
+    if (!config.hasKey() || keyState == KeyState::Rejected) return light::show(State::Error);
+    if (assistant::ringing() || intercom::playingAnnouncement()) return light::show(State::Alert);
+    const intercom::Call call = intercom::call();
+    if (call == intercom::Call::Live) return light::show(State::DropIn);
+    if (call == intercom::Call::Calling) return light::show(State::Thinking);
+    switch (intercom::recording()) {
+        case intercom::Rec::Pending:
+        case intercom::Rec::Waiting:
+        case intercom::Rec::Recording: return light::show(State::Listening, wake::level());
+        case intercom::Rec::Sending: return light::show(State::Thinking);
+        default: break;
     }
-    v.status = status.c_str();
-    v.clock = clock.c_str();
-    v.qr = qr.c_str();
-    v.title = title.c_str();
-    v.line1 = line1.c_str();
-    v.line2 = line2.c_str();
-    v.line3 = line3.c_str();
-
-    const uint32_t t0 = micros();
-    ui::draw(*frame, u8, v, now);
-    const uint32_t t1 = micros();
-    const uint32_t h = ui::staticHash(v);
-    if (forceFull || h != lastHash) {
-        panel::push(frame->getBuffer(), config.flip);
-        lastHash = h;
-        forceFull = false;
-    } else if (v.screen == ui::Screen::Main || v.screen == ui::Screen::Connecting) {
-        panel::pushRegion(frame->getBuffer(), ui::ANIM_X, ui::ANIM_Y, ui::ANIM_W, ui::ANIM_H, config.flip);
+    if (config.muted) return light::show(State::Muted);
+    switch (grok::state()) {
+        case grok::State::Connecting:  // the microphone is already capturing: show it as listening
+        case grok::State::Listening: return light::show(State::Listening, wake::level());
+        case grok::State::Thinking: return light::show(State::Thinking);
+        case grok::State::Speaking: return light::show(State::Speaking, audio::level());
+        case grok::State::Error: return light::show(State::Error);
+        case grok::State::Idle: break;
     }
-    // Frame cost, every 5 s: drawing and sending, in ms.
-    static uint32_t frames = 0, drawUs = 0, pushUs = 0, agentSum = 0, lastLog = 0;
-    frames++;
-    drawUs += t1 - t0;
-    agentSum += ui::agentUs;
-    pushUs += micros() - t1;
-    if (millis() - lastLog > 5000) {
-        Serial.printf("[ui] %u frames, draw %.1f ms (character %.1f), push %.1f ms\n", (unsigned)frames,
-                      drawUs / 1000.f / frames, agentSum / 1000.f / frames, pushUs / 1000.f / frames);
-        frames = drawUs = pushUs = agentSum = 0;
-        lastLog = millis();
-    }
-}
-
-// Draw time of each character state, logged at start-up (the screen isn't touched).
-void benchmark() {
-    const char* names[] = {"idle", "connecting", "listening", "thinking", "speaking", "error"};
-    for (int a = 0; a < 6; a++) {
-        ui::View v;
-        v.screen = ui::Screen::Main;
-        v.agent = (ui::Agent)a;
-        v.micLevel = v.outLevel = 0.7f;
-        uint32_t agent = 0;
-        const uint32_t t0 = micros();
-        for (int i = 0; i < 10; i++) {
-            ui::draw(*frame, u8, v, i * 33);
-            agent += ui::agentUs;
-        }
-        Serial.printf("[bench] %-10s draw %.1f ms, character %.1f ms\n", names[a], (micros() - t0) / 10000.f,
-                      agent / 10000.f);
-    }
+    light::show(State::Idle);
 }
 
 }  // namespace
@@ -617,17 +437,14 @@ void setup() {
     delay(200);
     Serial.printf("\nGrok Bot %s, PSRAM %u bytes free\n", GROKBOT_VERSION, (unsigned)ESP.getFreePsram());
 
-    panel::begin();
-    frame = new GFXcanvas16(panel::WIDTH, panel::HEIGHT);  // 300 KB: lands in PSRAM
-    if (frame->getBuffer() == nullptr) Serial.println("[display] no memory for the frame buffer");
-    u8.begin(*frame);
-    benchmark();
-    Serial.printf("[touch] %s\n", touch::begin() ? "ok" : "not answering");
+    Serial.printf("[expander] %s\n", expander::begin() ? "ok" : "not answering");
+    button::begin();
+    light::begin();
 
     config.load();
     audio::setVolume(config.volume);
     Serial.printf("[audio] %s\n", audio::begin() ? "ok" : "codec not answering");
-    Serial.printf("[wake] %s\n", wake::begin() ? "ready" : "model not available (tap to talk still works)");
+    Serial.printf("[wake] %s\n", wake::begin() ? "ready" : "model not available (tap the button to talk)");
     applyMic();
     grok::begin();
     home::configure(config.haUrl, config.haToken);
@@ -640,23 +457,22 @@ void setup() {
     applyIntercom();
     setenv("TZ", config.timezone.c_str(), 1);
     tzset();
-    panel::setBrightness(config.brightness);
 
     const uint64_t mac = ESP.getEfuseMac();
     char id[8];
     snprintf(id, sizeof id, "%06x", (unsigned)((mac >> 24) & 0xFFFFFF));
     apName = String("GrokBot-") + id;
-    apPass = hotspotPassword();
+    // An open hotspot: with no screen there is nowhere to show a password (BRIEF.md, "Replacing the screen").
+    Serial.printf("[setup] hotspot %s\n", apName.c_str());
 
-    render();
+    updateLight();
 
     WiFi.mode(WIFI_STA);
     WiFi.setHostname("grokbot");
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
-                                    &pCaptions, &pSearch, &pVol, &pBright, &pTz, &pH24, &pFlip, &pCalIntro, &pCal,
-                                    &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
+                                    &pSearch, &pVol, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn}) {
         wm.addParameter(p);
     }
@@ -674,18 +490,18 @@ void setup() {
     // 3 minutes and keep retrying the saved network (see keepWifi()).
     if (wm.getWiFiIsSaved()) wm.setConfigPortalTimeout(180);
     portalByUser = !wm.getWiFiIsSaved();
-    if (wm.autoConnect(apName.c_str(), apPass.c_str())) onConnected();
+    if (wm.autoConnect(apName.c_str(), nullptr)) onConnected();
 }
 
 void loop() {
     wm.process();
-    // Development, on the serial port: "t" starts a conversation, as a tap on the agent does; "p<text>" and a
+    // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
     // "x" hangs up.
     while (Serial.available()) {
         const int c = Serial.read();
-        if (c == 't' && onMainScreen() && !grok::active()) talk();
+        if (c == 't' && ready() && !grok::active()) talk();
         if (c == 'h') {
             String code = Serial.readStringUntil('\n');
             code.trim();
@@ -704,14 +520,13 @@ void loop() {
         if (c == 'p') {
             String text = Serial.readStringUntil('\n');
             text.trim();
-            if (onMainScreen() && !grok::active() && text.length()) talk(text);
+            if (ready() && !grok::active() && text.length()) talk(text);
         }
     }
     // The hotspot opened by itself (saved WiFi slow to join) closes once WiFi is back.
     if (wm.getConfigPortalActive() && !portalByUser && WiFi.status() == WL_CONNECTED) {
         wm.stopConfigPortal();
-        forceFull = true;
-    }
+        }
     if (!wm.getConfigPortalActive()) portalByUser = false;
     keepWifi();
     if (!online && WiFi.status() == WL_CONNECTED && !wm.getConfigPortalActive()) onConnected();
@@ -722,30 +537,29 @@ void loop() {
     if (keyCheckPending && online) {
         keyCheckPending = false;
         keyState = checkKey(config.apiKey);
-        forceFull = true;
-    }
+        }
 
-    handleTouch();
+    handleButton();
     assistant::loop();
-    intercom::loop(onMainScreen() && !grok::active(), !config.muted);
+    intercom::loop(ready() && !grok::active(), !config.muted);
     {
         const String n = intercom::takeNotice();
         if (n.length()) showNotice(n);
     }
     if (wake::heard() && !intercomBusy()) {
         if (assistant::ringing()) assistant::dismiss();  // "Hey Grok" stops the alarm
-        else if (onMainScreen() && !grok::active()) talk();
+        else if (ready() && !grok::active()) talk();
     }
     // A reminder or meeting that is due: Grok says it, or the alarm rings if it can't.
     String prompt, shown;
     if (!grok::active() && !audio::playing() && !intercomBusy() && assistant::takeAnnouncement(prompt, shown)) {
         Serial.printf("[assistant] announcing: %s\n", shown.c_str());
-        if (canTalk() && onMainScreen()) {
+        if (canTalk() && ready()) {
             if (config.chimes) audio::chime(audio::Chime::Attention);
             talk(prompt);
         } else {
             assistant::ringFor(shown);
         }
     }
-    render();
+    updateLight();
 }

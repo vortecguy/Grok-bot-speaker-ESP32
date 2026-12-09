@@ -1,4 +1,5 @@
-// The FNK0104N's ES8311 codec: microphone in, and streamed speech out through the speaker amplifier.
+// The board's audio: the two microphones through the ES7210, and streamed speech out through the ES8311 and the
+// speaker amplifier.
 // Everything runs at 16 kHz, 16-bit, which is also the rate Grok is asked to send and receive.
 #pragma once
 
@@ -11,10 +12,10 @@ constexpr uint32_t RATE = 16000;
 
 enum class Chime : uint8_t { Listen, Done, Error, Alarm, Attention };  // Alarm: one round of beeps
 
-bool begin();                     // after touch::begin() (shares its I2C bus)
+bool begin();                     // after expander::begin() (the I2C bus and the amplifier)
 void setVolume(uint8_t percent);  // 0 = silent
 void setMic(bool on);             // powers the ADC path up (0 dB) or mutes it
-// Microphone: stereo 16-bit frames at 16 kHz from the codec's ADC. Returns the frames read.
+// Microphone: stereo 16-bit frames at 16 kHz from the ES7210 (MIC1 left, MIC2 right). Returns the frames read.
 size_t readMic(int16_t* stereo, size_t frames, uint32_t waitMs);
 
 // Streamed playback (mono, 16 kHz). Queues up to a minute; returns the samples accepted.

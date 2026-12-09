@@ -28,16 +28,13 @@ void Config::load() {
     meetingLeadMin = p.getUChar("lead", meetingLeadMin);
     use24h = p.getBool("h24", use24h);
     volume = p.getUChar("vol", volume);
-    brightness = p.getUChar("bright", brightness);
     // "follow2": the default went from 8 to 16 s, so a stored 8 under the old key is not carried over.
     followUpSec = p.getUChar("follow2", followUpSec);
     muted = p.getBool("muted", muted);
     wakeWord = p.getBool("wake", wakeWord);
     chimes = p.getBool("chimes", chimes);
-    captions = p.getBool("captions", captions);
     // "search2": the default went from off to on, so an off saved under the old key is not carried over.
     webSearch = p.getBool("search2", webSearch);
-    flip = p.getBool("flip", flip);
     p.end();
     if (agentName.length() == 0) agentName = "Grok";
     if (voice.length() == 0) voice = "ara";
@@ -53,14 +50,11 @@ void Config::save() const {
     p.putString("tz", timezone);
     p.putBool("h24", use24h);
     p.putUChar("vol", volume);
-    p.putUChar("bright", brightness);
     p.putUChar("follow2", followUpSec);
     p.putBool("muted", muted);
     p.putBool("wake", wakeWord);
     p.putBool("chimes", chimes);
-    p.putBool("captions", captions);
     p.putBool("search2", webSearch);
-    p.putBool("flip", flip);
     p.putString("cal", calendarUrl);
     p.putString("tuyadc", tuyaRegion);
     p.putString("tuyaid", tuyaId);
