@@ -83,29 +83,30 @@ def light_states():
 
 
 def buttons():
-    # Five keys along one edge, counted from the power end.
+    # Five keys along one edge, counted from the USB power end, which is on the right: key 1 next to it, key 5 at
+    # the far left.
     keys = [("RESET", "Restart", "#6b6b6b"), ("BOOT", "Talk", "#ee723a"), ("K3", "Talk", "#ee723a"),
             ("K2", "Volume up", "#d9d9d9"), ("K1", "Volume down", "#d9d9d9")]
     w, h = 760, 330
-    x0, gap, y = 150, 120, 120
+    x0, gap, y = w - 150, 120, 120  # key 1, nearest the USB port
     p = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" '
-         'aria-label="The five buttons from the power end: RESET, BOOT, K3, K2, K1">' % (w, h, w, h),
+         'aria-label="The five buttons from the USB power end (right): RESET, BOOT, K3, K2, K1">' % (w, h, w, h),
          '<style>text{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;text-anchor:middle}'
          '.k{font-size:15px;font-weight:600;fill:#cfcfcf}.a{font-size:17px;font-weight:700}'
          '.n{font-size:13px;fill:#8a8a8a}</style>',
          f'<rect width="{w}" height="{h}" fill="#0a0a0a"/>',
          # board edge
-         f'<rect x="40" y="70" width="{w - 70}" height="130" rx="14" fill="#16241b" stroke="#2c4a36" stroke-width="2"/>',
-         # the power end
-         '<rect x="22" y="112" width="30" height="46" rx="8" fill="#9a9a9a"/>',
-         '<text x="37" y="236" class="n">power</text><text x="37" y="254" class="n">end</text>']
+         f'<rect x="30" y="70" width="{w - 70}" height="130" rx="14" fill="#16241b" stroke="#2c4a36" stroke-width="2"/>',
+         # the USB power end, on the right
+         f'<rect x="{w - 52}" y="112" width="30" height="46" rx="8" fill="#9a9a9a"/>',
+         f'<text x="{w - 37}" y="236" class="n">USB</text><text x="{w - 37}" y="254" class="n">power</text>']
     for i, (name, act, col) in enumerate(keys):
-        cx = x0 + i * gap
+        cx = x0 - i * gap
         p.append(f'<rect x="{cx - 26}" y="{y - 6}" width="52" height="52" rx="8" fill="#2a2a2a" stroke="#555"/>')
         p.append(f'<circle cx="{cx}" cy="{y + 20}" r="15" fill="{col}"/>')
         p.append(f'<text x="{cx}" y="{y - 20}" class="k">{i + 1} · {name}</text>')
         p.append(f'<text x="{cx}" y="{y + 118}" class="a" fill="{col}">{act}</text>')
-    p.append(f'<text x="{x0 + 2 * gap}" y="{h - 26}" class="n">Counted from the power end. '
+    p.append(f'<text x="{x0 - 2 * gap}" y="{h - 26}" class="n">Counted from the USB power end. '
              'Diagram only: not to scale.</text></svg>')
     (OUT / "buttons.svg").write_text("".join(p))
 
