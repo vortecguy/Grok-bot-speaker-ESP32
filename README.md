@@ -1,133 +1,143 @@
-# Grok Bot ESP32
+# Grok Bot Speaker ESP32
 
-**[Project page](https://vortecguy.github.io/Grok-bot-ESP32/)** · [Flyer and user guide (PDF)](docs/Grok-Bot-flyer.pdf) · [Download firmware](../../releases/latest) · [Flash instructions](#flash-a-release)
+**[User guide](docs/index.html)** · [Flyer and user guide (PDF)](docs/Grok-Bot-Speaker-flyer.pdf) · [Build and flash](#build-and-flash)
 
-A "Hey Grok" voice assistant on the Freenove **FNK0104N** (ESP32-S3, 3.5" 480x320 touch screen, ES8311 codec with
-microphone and speaker). Grok runs in xAI's cloud over its realtime voice API; the wake word runs on the device.
-It answers questions (with web and X search), sets cooking timers, keeps reminders, announces calendar meetings
-and controls Smart Life lights and plugs.
+A screenless "Hey Grok" smart speaker on the Waveshare **ESP32-S3-AUDIO-Board** (ESP32-S3R8, ES8311 speaker codec,
+ES7210 microphone ADC with two mics, 7 RGB LEDs, keys). A button to talk and a light take the place of the
+[display edition](https://github.com/vortecguy/Grok-bot-ESP32)'s touch screen. Grok runs in xAI's cloud over its
+realtime voice API; the wake word and the echo cancelling run on the device. It answers questions (with web and X
+search), sets cooking timers, keeps reminders, announces calendar meetings, controls Smart Life lights and plugs,
+and drops in on the other Grok Bots in the home. You can talk over Grok to interrupt it.
 
-<p>
-<img src="docs/img/10_idle.png" width="240" alt="Waiting for Hey Grok">
-<img src="docs/img/12_listening.png" width="240" alt="Listening, microphone green">
-<img src="docs/img/14_speaking_2.png" width="240" alt="Answering, with a caption">
-</p>
-<p>
-<img src="docs/img/16_timers.png" width="240" alt="Three timers, one ringing">
-<img src="docs/img/02_hotspot.png" width="240" alt="WiFi setup QR code">
-<img src="docs/img/03_sign_in.png" width="240" alt="Sign-in QR code for the settings page">
-</p>
+<p><img src="docs/img/light_states.svg" width="600" alt="The status light's nine states"></p>
 
 > **For educational purposes only.** Grok Bot is a personal hobby project shared so others can learn from it. It is
 > not a product and is **not supported in any way**: no help, fixes, updates or warranty. Use it at your own risk,
 > and never rely on it for medication, safety or emergency alerts. Not affiliated with or endorsed by xAI, X,
-> Freenove, Tuya, Smart Life, Google or Amazon.
+> Waveshare, Tuya, Smart Life, Google or Amazon.
 
 Status: **0.1.0, running on the board** (December 2026).
+
+## Buttons and light
+
+<p><img src="docs/img/buttons.svg" width="600" alt="Five buttons from the power end: RESET, BOOT, K3, K2, K1"></p>
+
+| Button (from the power end) | Does |
+|---|---|
+| 1 RESET | Restarts the board (settings are kept) |
+| 2 BOOT, 3 K3 (talk) | Tap: talk, or stop Grok and listen, silence an alarm, hang up a drop-in, send an announcement. Hold 1 s: hang up. Double tap: mute/unmute (kept). Hold 6 s: reopen the setup hotspot. |
+| 4 K2 | Volume up, with a high beep |
+| 5 K1 | Volume down, with a low beep |
+
+| Light | Means |
+|---|---|
+| Off | Waiting for "Hey Grok" |
+| Orange, following the sound | Listening (your voice) or answering (Grok's) |
+| Orange, slow pulse | Thinking, or calling another Grok Bot |
+| Orange, flashing | Timer or reminder ringing, announcement playing |
+| Red | Muted |
+| Green | Drop-in call open |
+| Blue, blinking | Setup hotspot open |
+| Red, blinking | No WiFi, no or rejected key, or can't reach Grok |
 
 ## Features
 
 | Feature | How |
 |---|---|
-| WiFi | WiFiManager. First boot opens hotspot `GrokBot-xxxxxx`; the screen shows a QR code that joins it. Hold the screen 6 s to reopen it. |
-| Sign in | Once online without a key, the screen shows a QR code for the device's settings page (`http://<ip>/param`, also `grokbot.local`). Paste an xAI API key from console.x.ai; the device checks it with `GET /v1/api-key` and shows the sign-in screen again if xAI rejects it. |
-| Agent + name | The Chief of Staff character (orange rounded hexagon, two pill eyes), animated per state; the agent name shows under it while listening, thinking or talking. Captions of Grok's reply below, revealed in step with the speech (setting). |
-| Microphone icon | Top left. Gray = idle (wake word armed), green = in a conversation (from the wake word until it hangs up), red with a slash = muted. Tap it to mute/unmute; persisted. |
-| Tap the agent | Starts listening without the wake word. While Grok talks, a tap stops it and listens. Hold 1 s to hang up. |
+| WiFi | WiFiManager. First boot opens the hotspot `GrokBot-xxxxxx` (no password; the light blinks blue). Hold the talk button 6 s to reopen it. |
+| Sign in | Once online without a key the light blinks red. Open the device's page (`http://grokbot.local/` or its address) and Setup, and paste an xAI API key from console.x.ai; the device checks it with `GET /v1/api-key`. |
 | Discussion mode | After each answer it keeps listening for `followUpSec` (default 16 s) for a follow-up, then hangs up with a tone. "Stop", "thank you", "that's all" and the like end it at once (matched on the device, and Grok can also call `end_conversation`). |
-| Timers | "Set a 5 minute timer for eggs". Shown top right. When one finishes: beeps, then Grok says "Your eggs timer is done", then two rounds of beeps with the mic open, and again, for up to 5 minutes. "Stop" or "thank you", a tap, or "Hey Grok" (when no conversation is open) silences it. Kept in RAM. |
+| Talk over Grok | Echo cancelling (SpeexDSP) with the ES7210's speaker loopback channel as the reference, so the microphone stays open while Grok speaks and the server's voice detection stops the answer when you talk. Setting "Talk over Grok to interrupt it". |
+| Timers | "Set a 5 minute timer for eggs". When one finishes: the light flashes and it beeps, then Grok says "Your eggs timer is done", then two rounds of beeps with the mic open, and again, for up to 5 minutes. "Stop" or "thank you", a tap, or "Hey Grok" silences it. Kept in RAM. |
 | Reminders | "Remind me at 3 pm tomorrow to call the plumber" / "in 20 minutes". Kept in NVS; Grok announces them when due. |
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
-| Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com (data center matching your app account's region) with the Smart Life app linked by QR code; paste its Access ID and Secret on the settings page. Grok lists devices, looks up what each accepts, and sends commands (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
+| Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com with the Smart Life app linked; paste its Access ID and Secret on the settings page (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
-| Drop-in | "Drop in on Kitchen": a two-way call to another Grok Bot in the home, connected at once (the other side chimes and shows who it is). Works like a speakerphone: speech is sent while someone talks, and each device's mic pauses while its speaker plays. Tap to hang up. Each device can refuse drop-ins (setting). |
-| Announcements | "Make an announcement": after a tone it records your voice until you stop (or tap), then every other Grok Bot plays a chime, "Announcement from Office" in Grok's voice, and your recording. |
+| Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
+
+## Settings page
+
+<p>
+<img src="docs/img/settings_menu.png" width="240" alt="The device's menu page">
+<img src="docs/img/settings_grok.png" width="240" alt="Settings: Grok and general">
+<img src="docs/img/settings_more.png" width="240" alt="Settings: calendar, smart home, drop-in">
+</p>
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/main.cpp` | Start-up, WiFi, settings page, sign-in, touch, screen pacing |
-| `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, discussion-mode timers |
-| `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, capture buffer during a conversation (dropped while the speaker plays: no echo cancelling) |
-| `src/Audio.*` | ES8311 codec: mic in, streamed speech out (1-minute PSRAM ring), chimes |
-| `src/Ui.*` | All drawing. **The agent's look is in the "Look" block and `drawAgent()`** |
-| `src/Panel.*`, `src/Touch.*` | Display (with a region push for animation) and touch |
+| `src/main.cpp` | Start-up, WiFi, settings page, sign-in, button handling, light states, serial commands |
+| `src/Board.h` | Pins, I2C addresses and expander bits of the Waveshare board |
+| `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, barge-in, discussion-mode timers |
+| `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, echo cancelling while the speaker plays, capture buffer during a conversation |
+| `src/Echo.*` | SpeexDSP echo canceller (internal RAM) and residual-echo suppressor (PSRAM) |
+| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring), chimes |
+| `src/Expander.*` | TCA9555: amplifier enable (EXIO8) and keys K1-K3 (EXIO9-11) |
+| `src/Button.*` | Talk button events (tap, double tap, hold, long hold) and the volume keys |
+| `src/Light.*` | The 7 WS2812 LEDs on GPIO38 (RMT) |
 | `src/Config.*` | Settings in NVS |
 | `src/Assistant.*` | Grok's function tools (timers, reminders, calendar, Home Assistant, end conversation), the alarm, announcements |
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
 | `src/Intercom.*` | Drop-in and announcements on the local network: UDP discovery and calls, TCP announcements, AES-128-GCM with a key from the house code |
-| `tools/intercom/peer.py` | A computer as another Grok Bot, for testing drop-in and announcements with one board |
 | `src/Ws.*` | Our WebSocket client (replaces IDF 4.4's, which overflowed on xAI's long Cloudflare headers) |
-| `include/RootCAs.h` | GTS Root R1/R4 + GlobalSign Root CA (api.x.ai's and Google Calendar's chain) |
-| `include/LetsEncryptCAs.h` | ISRG Root X1/X2, for Home Assistant over https |
-| `include/DigiCertCAs.h` | DigiCert Global Root G2, for Tuya's cloud |
-| `lib/` | TFLite Micro, ESP-NN, micro frontend (wake word), Nayuki qrcodegen (MIT) |
+| `include/*CAs.h` | Root certificates for api.x.ai and Google Calendar, Let's Encrypt (Home Assistant over https), DigiCert (Tuya) |
+| `lib/` | TFLite Micro, ESP-NN, micro frontend (wake word), SpeexDSP 1.2.1 (echo cancelling); see `lib/README.md` |
+| `tools/intercom/peer.py` | A computer as another Grok Bot, for testing drop-in and announcements with one board |
 | `tools/wake/` | Wake word training (`gen_grok.sh` + the shared microWakeWord pipeline) |
-| `test/host/` | `make -C test/host preview` renders every screen to `test/host/build/*.png` |
+| `tools/docs/make_images.py` | Draws the light and button diagrams in `docs/img` |
+| `test/host/` | `make -C test/host` builds and runs the iCalendar tests |
 
 ## Secrets
 
-None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address and
-Home Assistant token are entered on the device's settings page and kept in its NVS flash.
-
-## Flash a release
-
-Each release has `GrokBot-ESP32-<version>-full.bin` (bootloader, partitions and app, flashed at 0x0) and
-`-app.bin` (the app alone, for 0x10000, which keeps saved settings). The full image erases the saved WiFi and keys:
-
-```sh
-esptool.py --chip esp32s3 write_flash 0x0 GrokBot-ESP32-v0.1.0-full.bin
-```
+None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address, Home
+Assistant token and house code are entered on the device's settings page and kept in its NVS flash.
 
 ## Build and flash
 
 PlatformIO isn't installed globally; run it through uv:
 
 ```sh
-~/.local/bin/uvx --from platformio pio run -e fnk0104n                 # build
-~/.local/bin/uvx --from platformio pio run -e fnk0104n -t upload       # flash (board on USB-C)
-~/.local/bin/uvx --from platformio pio device monitor                  # serial log
+~/.local/bin/uvx --from platformio pio run                  # build (env s3audio)
+~/.local/bin/uvx --from platformio pio run -t upload        # flash (board on USB)
+~/.local/bin/uvx --from platformio pio device monitor       # serial log
 ```
 
-## Drop-in and announcements
+If the board doesn't appear for flashing, hold BOOT, press RESET, then let go of BOOT.
 
-Give every Grok Bot a name and the same house code on its settings page. Devices find each other on the local
-network by UDP broadcast (port 47820) and talk directly; nothing goes through xAI. Every packet is encrypted and
-authenticated with AES-128-GCM under a key made from the house code, so other devices on the network can't join,
-listen or send announcements. The protocol is described at the top of `src/Intercom.cpp`.
-
-Testing with one board: run a computer as a second device with `tools/intercom/peer.py` (see its README).
+Serial commands, for development: `t` talk, `p<text>` start a conversation with <text> as the first message, `m` log
+microphone, loopback, cancelled and suppressed levels with the echo canceller's time per frame, `c` chime, `v`/`V`
+volume, `u` mute, `r` codec register dump; intercom `h<code>` house code until restart, `d<name>` drop in, `a`
+announce, `x` hang up.
 
 ## Found on the hardware
 
-- **Partial screen updates must be whole panel rows.** The ST77922 garbles a window narrower than the panel,
-  so `panel::pushRegion` sends the landscape column band 116..363 as full-width portrait rows.
+- **The ES8311's DAC can be left muted.** The board's factory firmware had left register 0x31 with its mute
+  bits set and the speaker was silent; `codecInit` now clears them.
+- **The amplifier needs a moment.** The NS4150B drops about the first 70 ms after it is enabled, which swallowed the
+  volume beeps; every sound now starts with 200 ms of silence when the amplifier was off.
+- **TDM slots, measured:** slot 0 is MIC1, 2 is MIC2, 3 is the speaker loopback (MIC3), 1 is empty. The ES7210 runs
+  as a TDM slave on the same I2S port that drives the ES8311.
+- **Echo cancelling and memory.** With all of SpeexDSP in internal RAM, about 20 KB was left and TLS to xAI failed
+  ("esp-aes: Failed to allocate"). The canceller (about 50 KB) stays in internal RAM for speed and the suppressor
+  goes to PSRAM. It runs only while the speaker plays and for a second after, at 3.6-4.6 ms per 10 ms frame.
+- **Barge-in, measured during Grok's speech:** microphone median level 3894, after the canceller 384, after the
+  suppressor 228, against 139 for a quiet room. A 20 s answer played without interrupting itself, and speech in
+  the room stopped it.
 - **Audio deltas are large** (~80 KB of base64, about 2 s of speech each). They are decoded straight out of the
-  message (`handleAudioDelta` in `src/Grok.cpp`); everything else goes through ArduinoJson with a PSRAM
-  allocator. Parsing them as JSON in internal RAM failed and dropped seconds of speech.
-- **xAI sends an answer several times faster than it is spoken**, each piece of transcript just before its
-  audio. Captions are tied to the audio stream position and revealed as it plays.
-- **TLS memory.** Two TLS connections at once (Grok's WebSocket and a Tuya request) ran internal RAM out
-  and left Grok unable to connect. mbedTLS now allocates its buffers in PSRAM (`tlsCalloc` in `src/main.cpp`).
-- **Speed:** `src/Ui.cpp` and `src/Panel.cpp` build with `-O2` (pragma); drawing the character went from
-  30 ms to 10 ms. A frame takes about 19 ms to draw and 13 ms to send while active (`[bench]` and `[ui]` log
-  lines). The panel transfer, not the CPU, now limits the frame rate.
-- **Wake word:** detections scored 137-255 against a cutoff of 133; near misses reached 127.
+  message (`handleAudioDelta` in `src/Grok.cpp`). Late deltas after an interruption are dropped until the next
+  response starts.
 
 ## Still open
 
-- **Echo.** No echo cancelling: the microphone is not sent while Grok answers, so you can't interrupt by voice;
-  tap instead.
-- **Calendar time zones.** An event's TZID is taken to be the device's own time zone; events created in another
-  zone (with a TZID rather than UTC) would be off by the difference.
-- **Development hooks** on the serial port: `t` starts a conversation, `p<text>` starts one with <text> as the
-  first message (tests the tools without speaking). Intercom: `h<code>` sets a house code until restart,
-  `d<name>` drops in, `a` records an announcement, `x` hangs up.
-- **Drop-in speech detection** uses a fixed level (raw RMS 200, or 3x the noise floor). Quiet speakers across a
-  room may need it lower; room noise above it keeps the other side's microphone paused.
+- **Spoken notices.** Messages the display edition showed on screen (sign-in problems, a reminder while offline)
+  are only logged to serial; the light shows the state but doesn't say why.
+- **`grokbot.local` clash.** Every unit, speaker or display, answers to the same mDNS name; with more than one,
+  use each device's IP address.
+- **Drop-in with the speaker** hasn't been tested against a display unit yet.
+- **Calendar time zones.** An event's TZID is taken to be the device's own time zone.
 
 ## Rebuilding the wake word model
 
