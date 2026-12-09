@@ -11,5 +11,6 @@ bool begin();
 void setAmp(bool on);
 // The inputs as a 16-bit mask, bit n = EXIOn (1 = high). False when the expander does not answer.
 bool read(uint16_t& levels);
+void dump();  // logs the registers (diagnostics)
 
 }  // namespace expander

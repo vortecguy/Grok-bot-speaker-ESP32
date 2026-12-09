@@ -50,6 +50,7 @@ volatile bool capturing = false;
 volatile bool flag = false;
 volatile uint32_t heardMs = 0;
 volatile uint8_t micLevel = 0;
+volatile float statRmsL = 0, statRmsR = 0, statDcL = 0, statCorr = 0;  // the last step's raw figures (diagnostics)
 
 int16_t* cap = nullptr;
 std::atomic<uint32_t> capHead{0};  // written by the microphone task
@@ -92,11 +93,19 @@ void listen(void*) {
         }
         const size_t got = audio::readMic(stereo, STEP_SAMPLES, 100);
         if (got != STEP_SAMPLES) continue;
-        float sum = 0;
+        float sum = 0, sumR = 0, sumLR = 0, dc = 0;
         for (int i = 0; i < STEP_SAMPLES; i++) {
             mono[i] = stereo[2 * i];
-            sum += (float)mono[i] * mono[i];
+            const float l = stereo[2 * i], r = stereo[2 * i + 1];
+            sum += l * l;
+            sumR += r * r;
+            sumLR += l * r;
+            dc += l;
         }
+        statRmsL = sqrtf(sum / STEP_SAMPLES);
+        statRmsR = sqrtf(sumR / STEP_SAMPLES);
+        statDcL = dc / STEP_SAMPLES;
+        statCorr = sum > 0 && sumR > 0 ? sumLR / sqrtf(sum * sumR) : 0;
         const float rms = sqrtf(sum / STEP_SAMPLES);
         const float lvl = rms < 60 ? 0 : fminf(255.f, (log10f(rms) - 1.8f) * 110.f);
         smooth = lvl > smooth ? lvl : smooth * 0.8f + lvl * 0.2f;
@@ -230,6 +239,13 @@ bool heard() {
 
 uint32_t lastHeardMs() { return heardMs; }
 uint8_t level() { return micLevel; }
+
+void stats(float& rmsL, float& rmsR, float& dcL, float& corr) {
+    rmsL = statRmsL;
+    rmsR = statRmsR;
+    dcL = statDcL;
+    corr = statCorr;
+}
 
 void startCapture() {
     capTail.store(capHead.load());

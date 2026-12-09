@@ -32,7 +32,18 @@ bool begin() {
 
 void setAmp(bool on) {
     out1 = on ? (out1 | AMP_BIT) : (out1 & ~AMP_BIT);
-    write(OUT1, out1);
+    if (!write(OUT1, out1)) Serial.printf("[expander] amplifier %s: write failed\n", on ? "on" : "off");
+}
+
+void dump() {
+    Serial.print("[expander]");
+    for (uint8_t r = 0; r < 8; r++) {
+        Wire.beginTransmission(board::TCA9555_ADDR);
+        Wire.write(r);
+        const bool ok = Wire.endTransmission(false) == 0 && Wire.requestFrom(board::TCA9555_ADDR, (uint8_t)1) == 1;
+        Serial.printf(" %02x=%s", r, ok ? String(Wire.read(), HEX).c_str() : "--");
+    }
+    Serial.println();
 }
 
 bool read(uint16_t& levels) {

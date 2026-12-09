@@ -29,5 +29,6 @@ uint32_t playedPos();
 uint32_t lastSoundMs();   // millis() when the speaker last played real audio
 uint8_t level();          // current output loudness 0-255, for the animation
 void chime(Chime c);
+void dump();  // logs the codec registers (diagnostics)
 
 }  // namespace audio

@@ -102,6 +102,9 @@ bool codecInit() {
     write(0x13, 0x10);  // output to the headphone/amp driver
     write(0x1C, 0x6A);  // ADC: equaliser bypass, DC offset removed
     write(0x37, 0x08);  // DAC equaliser bypass
+    // DAC unmuted. The soft reset above doesn't clear this register, and other firmware (the board's factory
+    // one) can leave it muted.
+    write(0x31, read(0x31) & 0x9F);
     return true;
 }
 
@@ -303,6 +306,16 @@ bool begin() {
     xTaskCreatePinnedToCore(player, "speaker", 4096, nullptr, 5, nullptr, 0);
     ready = true;
     return true;
+}
+
+void dump() {
+    Serial.print("[audio] ES8311");
+    for (uint8_t r : {0x00, 0x01, 0x02, 0x06, 0x09, 0x0A, 0x0D, 0x0E, 0x12, 0x13, 0x14, 0x31, 0x32, 0x37, 0xFD})
+        Serial.printf(" %02x=%02x", r, read(r));
+    Serial.print("\n[audio] ES7210");
+    for (uint8_t r : {0x00, 0x01, 0x02, 0x06, 0x08, 0x11, 0x12, 0x14, 0x15, 0x40, 0x43, 0x44, 0x4B, 0x4C})
+        Serial.printf(" %02x=%02x", r, readFrom(ADC, r));
+    Serial.printf("\n[audio] amp %s, queued %u\n", ampOn ? "on" : "off", (unsigned)(head.load() - tail.load()));
 }
 
 void setVolume(uint8_t percent) {

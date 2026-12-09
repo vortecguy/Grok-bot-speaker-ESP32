@@ -45,6 +45,7 @@ bool online = false;        // onConnected() has run for the current connection
 enum class KeyState : uint8_t { Unknown, Ok, Rejected };
 KeyState keyState = KeyState::Unknown;
 bool keyCheckPending = false;
+uint32_t micLogUntil = 0;  // serial "m": log the microphone level until then
 
 
 // ---- Settings page ---------------------------------------------------------------------------------------------
@@ -498,7 +499,7 @@ void loop() {
     // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
-    // "x" hangs up.
+    // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "r" logs the expander and codec registers.
     while (Serial.available()) {
         const int c = Serial.read();
         if (c == 't' && ready() && !grok::active()) talk();
@@ -515,6 +516,12 @@ void loop() {
             if (m.length()) intercom::dropIn(m);
             else Serial.printf("[intercom] no device matches '%s' (online: %s)\n", who.c_str(), intercom::devices().c_str());
         }
+        if (c == 'm') micLogUntil = millis() + 5000;
+        if (c == 'c') audio::chime(audio::Chime::Attention);
+        if (c == 'r') {
+            expander::dump();
+            audio::dump();
+        }
         if (c == 'a') intercom::announce();
         if (c == 'x') intercom::hangUp();
         if (c == 'p') {
@@ -522,6 +529,13 @@ void loop() {
             text.trim();
             if (ready() && !grok::active() && text.length()) talk(text);
         }
+    }
+    static uint32_t lastMicLog = 0;
+    if ((int32_t)(micLogUntil - millis()) > 0 && millis() - lastMicLog >= 250) {
+        lastMicLog = millis();
+        float l, r, dc, corr;
+        wake::stats(l, r, dc, corr);
+        Serial.printf("[mic] level %u  rms L %.0f R %.0f  dc %.0f  corr %.2f\n", wake::level(), l, r, dc, corr);
     }
     // The hotspot opened by itself (saved WiFi slow to join) closes once WiFi is back.
     if (wm.getConfigPortalActive() && !portalByUser && WiFi.status() == WL_CONNECTED) {

@@ -14,6 +14,9 @@ void setDetect(bool on);     // the "Hey Grok" setting: run the detector while i
 bool heard();                // true once per detection
 uint32_t lastHeardMs();      // millis() of the last detection, 0 = never
 uint8_t level();             // microphone loudness 0-255, for the animation
+// The last 10 ms of raw microphone signal (diagnostics): RMS of each channel, the left one's DC offset, and how
+// alike the two channels are (-1..1: two microphones hearing the same room are close to 1).
+void stats(float& rmsL, float& rmsR, float& dcL, float& corr);
 
 // Conversation audio: mono 16 kHz. startCapture() drops anything older; while capturing, the detector pauses.
 // Audio heard while the speaker plays is left out (the board has no echo cancelling).
