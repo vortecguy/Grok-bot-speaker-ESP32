@@ -51,6 +51,7 @@ volatile bool flag = false;
 volatile uint32_t heardMs = 0;
 volatile uint8_t micLevel = 0;
 volatile float statRmsL = 0, statRmsR = 0, statDcL = 0, statCorr = 0;  // the last step's raw figures (diagnostics)
+volatile float statPeakL = 0;  // the loudest step's RMS since stats() was last called
 
 int16_t* cap = nullptr;
 std::atomic<uint32_t> capHead{0};  // written by the microphone task
@@ -103,6 +104,7 @@ void listen(void*) {
             dc += l;
         }
         statRmsL = sqrtf(sum / STEP_SAMPLES);
+        if (statRmsL > statPeakL) statPeakL = statRmsL;
         statRmsR = sqrtf(sumR / STEP_SAMPLES);
         statDcL = dc / STEP_SAMPLES;
         statCorr = sum > 0 && sumR > 0 ? sumLR / sqrtf(sum * sumR) : 0;
@@ -241,7 +243,8 @@ uint32_t lastHeardMs() { return heardMs; }
 uint8_t level() { return micLevel; }
 
 void stats(float& rmsL, float& rmsR, float& dcL, float& corr) {
-    rmsL = statRmsL;
+    rmsL = statPeakL;
+    statPeakL = 0;
     rmsR = statRmsR;
     dcL = statDcL;
     corr = statCorr;

@@ -10,7 +10,7 @@ namespace audio {
 
 constexpr uint32_t RATE = 16000;
 
-enum class Chime : uint8_t { Listen, Done, Error, Alarm, Attention };  // Alarm: one round of beeps
+enum class Chime : uint8_t { Listen, Done, Error, Alarm, Attention, VolumeUp, VolumeDown };  // Alarm: one round of beeps
 
 bool begin();                     // after expander::begin() (the I2C bus and the amplifier)
 void setVolume(uint8_t percent);  // 0 = silent

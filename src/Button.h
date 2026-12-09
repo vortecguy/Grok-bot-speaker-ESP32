@@ -1,4 +1,5 @@
-// The one button (the board's middle key K2, or BOOT): tap, double tap, hold 1 s and hold 6 s.
+// The talk button (the board's key K3, or BOOT): tap, double tap, hold 1 s and hold 6 s. And the volume keys,
+// K2 (up) and K1 (down).
 #pragma once
 
 #include <stdint.h>
@@ -13,5 +14,7 @@ void begin();  // after expander::begin()
 // `tapNow` is set (then no double tap is possible: for when a tap must act at once, such as stopping an alarm).
 Event poll(bool tapNow = false);
 bool down();
+// +1 or -1 once for each press of a volume key since the last call (read during poll()), else 0.
+int8_t volumeStep();
 
 }  // namespace button

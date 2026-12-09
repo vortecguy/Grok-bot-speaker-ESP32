@@ -20,15 +20,28 @@ uint32_t rawSince = 0, downSince = 0, upSince = 0;
 uint8_t holdsFired = 0;  // 0, 1 (Hold) or 2 (LongHold) during the current press
 uint8_t taps = 0;        // short presses waiting for the double-tap window to close
 uint32_t lastRead = 0;
+int8_t volStep = 0;  // a volume key press not yet taken
 
-// K2, the middle key, on the expander; the BOOT key does the same.
+// A volume key: a press counts once it has read down twice in a row (20 ms).
+struct VolumeKey {
+    uint8_t downReads = 0;
+    void update(bool down, int8_t step) {
+        if (!down) downReads = 0;
+        else if (downReads < 2 && ++downReads == 2) volStep = step;
+    }
+};
+VolumeKey volUp, volDown;
+
+// The talk button: K3 on the expander; the BOOT key does the same. Also reads the volume keys.
 bool readKey() {
     static bool key = false;
     static uint16_t lastLevels = 0xFFFF;
     static bool lastBoot = false;
     uint16_t levels;
     if (expander::read(levels)) {
-        key = !(levels & (1u << board::EXIO_KEY2));
+        key = !(levels & (1u << board::EXIO_KEY3));
+        volUp.update(!(levels & (1u << board::EXIO_KEY2)), +1);
+        volDown.update(!(levels & (1u << board::EXIO_KEY1)), -1);
         // Every key's changes, to tell the board's keys apart (diagnostics).
         const uint16_t changed = (levels ^ lastLevels) & 0x0E00;  // K1-K3 (EXIO9-11)
         for (int b = 9; b <= 11; b++)
@@ -48,6 +61,12 @@ void begin() {
 }
 
 bool down() { return stable; }
+
+int8_t volumeStep() {
+    const int8_t s = volStep;
+    volStep = 0;
+    return s;
+}
 
 Event poll(bool tapNow) {
     const uint32_t now = millis();

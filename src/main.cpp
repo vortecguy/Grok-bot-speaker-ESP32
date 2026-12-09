@@ -4,9 +4,10 @@
 // Start-up: no saved WiFi -> setup hotspot "GrokBot-xxxxxx" (WiFiManager). Once online, the xAI API key is pasted
 // on the device's own settings page ("sign in"), at http://<ip>/ and http://grokbot.local/.
 //
-// Button: tap to talk (while Grok talks: stop it and listen; also stops a ringing alarm, hangs up a drop-in and
-// sends a recording announcement). Hold 1 s hangs up. Double tap mutes/unmutes the microphone. Hold 6 s reopens
-// the setup hotspot.
+// Buttons, along the board from the power end: RESET, BOOT, K3, K2, K1. K3 (or BOOT) is the talk button: tap to
+// talk (while Grok talks: stop it and listen; also stops a ringing alarm, hangs up a drop-in and sends a recording
+// announcement). Hold 1 s hangs up. Double tap mutes/unmutes the microphone. Hold 6 s reopens the setup hotspot.
+// K2 turns the volume up, K1 down.
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
@@ -372,6 +373,8 @@ void onTap() {
     else if (!grok::active()) talk();
 }
 
+void changeVolume(int8_t step);
+
 void handleButton() {
     // A tap that must act at once, without waiting to see whether a second tap follows.
     const bool tapNow = assistant::ringing() || intercomBusy();
@@ -390,6 +393,19 @@ void handleButton() {
         case button::Event::LongHold: openHotspot(); break;
         case button::Event::None: break;
     }
+    if (const int8_t step = button::volumeStep()) changeVolume(step);
+}
+
+// One step of the volume keys: 10% up or down, saved, with a high or low beep at the new volume.
+void changeVolume(int8_t step) {
+    const int v = config.volume + step * 10;
+    config.volume = v < 10 ? 10 : v > 100 ? 100 : v;
+    config.save();
+    audio::setVolume(config.volume);
+    setNum(pVol, config.volume);
+    // A beep at the new volume, unless something is playing (it would queue behind it): that is heard anyway.
+    if (!audio::playing()) audio::chime(step > 0 ? audio::Chime::VolumeUp : audio::Chime::VolumeDown);
+    Serial.printf("[volume] %u%%\n", config.volume);
 }
 
 // ---- Light ------------------------------------------------------------------------------------------------------
@@ -502,7 +518,7 @@ void loop() {
     // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
-    // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "r" logs the expander and codec registers;
+    // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "v"/"V" turn the volume up/down as the keys do; "r" logs the expander and codec registers;
 // "u" mutes or unmutes the microphone, as a double tap does.
     while (Serial.available()) {
         const int c = Serial.read();
@@ -523,6 +539,8 @@ void loop() {
         if (c == 'm') micLogUntil = millis() + 5000;
         if (c == 'u' && ready()) toggleMute();
         if (c == 'c') audio::chime(audio::Chime::Attention);
+        if (c == 'v') changeVolume(+1);
+        if (c == 'V') changeVolume(-1);
         if (c == 'r') {
             expander::dump();
             audio::dump();

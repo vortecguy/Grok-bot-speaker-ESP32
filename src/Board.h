@@ -25,9 +25,10 @@ constexpr int I2S_DIN = 15;   // ES7210 -> ESP32 (wiki: I2S_ASDOUT)
 // TCA9555 pins (EXIO numbers). Never drive EXIO6 or EXIO7: one of them switches USB/UART, and driving it can
 // stop USB flashing (sources disagree on which).
 constexpr int EXIO_AMP = 8;   // speaker amplifier (NS4150B) enable, active high
-constexpr int EXIO_KEY1 = 9;  // the three keys, active low with hardware pull-ups
-constexpr int EXIO_KEY2 = 10;
-constexpr int EXIO_KEY3 = 11;
+// The three keys, active low with hardware pull-ups. Along the board from the power end: RESET, BOOT, K3, K2, K1.
+constexpr int EXIO_KEY1 = 9;   // volume down
+constexpr int EXIO_KEY2 = 10;  // volume up
+constexpr int EXIO_KEY3 = 11;  // the talk button
 
 constexpr int LED_DATA = 38;  // WS2812B ring, driven over RMT
 constexpr int LED_COUNT = 7;

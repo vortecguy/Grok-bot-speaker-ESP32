@@ -30,6 +30,7 @@ constexpr uint32_t RING = RATE * 60;           // one minute of queued speech, i
 constexpr uint32_t PREBUFFER = RATE * 3 / 10;  // start once 300 ms is queued (rides out WiFi hiccups)...
 constexpr uint32_t PREBUFFER_MS = 400;         // ...or this long after the first sample (short clips)
 constexpr uint32_t AMP_OFF_AFTER_MS = 500;     // silence before the amplifier goes off
+constexpr int AMP_WAKE_MS = 200;               // silence after it comes on: sound sent sooner is lost
 
 bool ready = false;
 uint8_t volume = 70;
@@ -211,7 +212,7 @@ void player(void*) {
             waiting = false;
             amp(true);
             ampOn = true;
-            writeSilence(50);  // let the amplifier wake before the first word
+            writeSilence(AMP_WAKE_MS);  // let the amplifier wake before the first word
         }
         if (avail == 0) {  // a gap in the stream, or the end of it
             if (!idleSince) {
@@ -372,6 +373,8 @@ void chime(Chime c) {
                 tone(0, 90, 0);  // silence
             }
             break;
+        case Chime::VolumeUp: tone(1319, 70, 0.2f); break;    // high: louder
+        case Chime::VolumeDown: tone(784, 70, 0.2f); break;   // low: quieter
         case Chime::Attention: tone(988, 120, 0.25f); tone(0, 60, 0); tone(1319, 120, 0.25f); tone(0, 60, 0); tone(1568, 180, 0.25f); break;
     }
 }
