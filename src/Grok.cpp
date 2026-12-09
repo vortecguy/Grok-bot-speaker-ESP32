@@ -33,7 +33,8 @@ std::atomic<State> st{State::Idle};
 std::atomic<bool> startReq{false}, endReq{false}, interruptReq{false};
 std::atomic<bool> wsConnected{false}, wsClosed{false}, sessionReady{false};
 std::atomic<bool> speakingUser{false}, responseDone{false}, heardAny{false};
-std::atomic<bool> responding{false};  // response.created .. response.done: the mic is not sent meanwhile
+std::atomic<bool> responding{false};  // response.created .. response.done: the mic is not sent meanwhile (unless barge-in)
+std::atomic<bool> dropAudio{false};   // the answer was stopped: its audio still on the way is not played
 bool toolOutputs = false;  // function results were sent: ask for the rest of the answer when this response ends
 bool endAfter = false;     // Grok called end_conversation: hang up once its answer has played
 bool continueThenEnd = false;  // a tool ended the conversation but wants Grok's reply to its result first
@@ -150,6 +151,7 @@ bool handleAudioDelta(char* json, size_t len) {
     for (char* r = b; r < end && *r != '"'; r++) {  // drop JSON escapes ("\/"), which base64 never needs
         if (*r != '\\') *q++ = *r;
     }
+    if (dropAudio.load()) return true;
     if (st.load() == State::Thinking || st.load() == State::Listening) setState(State::Speaking);
     const size_t n = q - b;
     audioBytes += n * 3 / 4;
@@ -189,6 +191,7 @@ DeserializationError handleMessage(char* json, size_t len) {
     const char* type = doc["type"] | "";
     if (strstr(type, ".delta") == nullptr) Serial.printf("[grok] %6u %s\n", (unsigned)millis(), type);
     if (!strcmp(type, "response.output_audio.delta")) {
+        if (dropAudio.load()) return DeserializationError::Ok;
         if (st.load() == State::Thinking || st.load() == State::Listening) setState(State::Speaking);
         const char* d = doc["delta"] | "";
         const size_t n = strlen(d);
@@ -211,8 +214,10 @@ DeserializationError handleMessage(char* json, size_t len) {
     } else if (!strcmp(type, "input_audio_buffer.speech_started")) {
         speakingUser = true;
         heardAny = true;
-        if (st.load() == State::Speaking) {
+        if (st.load() == State::Speaking || responding.load()) {
             Serial.println("[grok] barge-in: the server heard speech while Grok was talking");
+            dropAudio = true;  // the server cancels the answer; what it already sent is not played
+            responding = false;
             audio::stop();
         }
         setState(State::Listening);
@@ -221,6 +226,7 @@ DeserializationError handleMessage(char* json, size_t len) {
         responseDone = false;  // the previous answer's: wait for this turn's
         setState(State::Thinking);
     } else if (!strcmp(type, "response.created")) {
+        dropAudio = false;
         responseDone = false;
         responding = true;
         audioBytes = 0;
@@ -352,9 +358,9 @@ void pumpMic() {
     if (!out) return;
     while (wake::available() >= SEND_SAMPLES) {
         wake::takeCaptured(samples, SEND_SAMPLES);
-        // No echo cancelling: while Grok answers, the server would take room noise or Grok's own voice for the
-        // user talking and cancel the answer. The microphone is not sent until the answer has finished playing.
-        if (responding || st.load() == State::Speaking) continue;
+        // Without barge-in, the microphone is held back while Grok answers: the server would take room noise for
+        // the user talking and cancel the answer. With it, what is sent is echo-cancelled (see wake::hearOverSpeaker).
+        if ((responding || st.load() == State::Speaking) && !cur.bargeIn) continue;
         {
             float sum = 0;
             for (int16_t v : samples) sum += (float)v * v;
@@ -403,6 +409,7 @@ void sendPrompt(const String& text) {
 
 void hangUp() {
     wake::stopCapture();
+    wake::setHearOverSpeaker(false);
     ws.close();
     wsConnected = wsClosed = sessionReady = speakingUser = false;
 }
@@ -472,6 +479,8 @@ void run(void*) {
 
         if (startReq.exchange(false) && (s == State::Idle || s == State::Error)) {
             wake::startCapture();
+            wake::setHearOverSpeaker(pending.bargeIn);
+            dropAudio = false;
             if (pending.chimes && pending.prompt.isEmpty()) audio::chime(audio::Chime::Listen);
             setupSent = false;
             connect();
@@ -491,6 +500,7 @@ void run(void*) {
         if (interruptReq.exchange(false) && s == State::Speaking) {
             Serial.println("[grok] interrupted by a tap");
             responding = false;
+            dropAudio = true;
             audio::stop();
             static const char CANCEL[] = "{\"type\":\"response.cancel\"}";
             send(CANCEL, sizeof CANCEL - 1);

@@ -16,6 +16,7 @@ struct Config {
     bool wakeWord = true;          // listen for "Hey Grok" (otherwise tap the button to talk)
     bool chimes = true;            // short tones when listening starts and ends
     bool webSearch = true;         // let Grok search the web and X while answering
+    bool bargeIn = true;           // talk over Grok to interrupt it (echo-cancelled microphone while it speaks)
     String calendarUrl;            // Google Calendar "secret address in iCal format"; empty = no calendar
     uint8_t meetingLeadMin = 5;    // announce meetings this many minutes before they start (0 = off)
     String tuyaRegion = "ue";      // Tuya data center: ue (Eastern America), us (Western America), eu, we, in, sg, cn

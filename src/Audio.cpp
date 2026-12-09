@@ -1,8 +1,9 @@
 // ES8311 set-up follows Espressif's es8311 component (esp-bsp / esp-idf examples, Apache-2.0): reset, MCLK from
 // its pin at 256 x 16 kHz, slave I2S with 16-bit words, DAC and output stage powered. On this board the ES8311
 // only plays; the microphones come through the ES7210, set up as in Espressif's esp_codec_dev es7210.c
-// (Apache-2.0): slave, standard I2S, 16-bit, MIC1 in the left slot and MIC2 in the right. Both share the ESP32's
-// one full-duplex I2S port, which is the clock master. The I2S side uses the legacy driver of the Arduino ESP32
+// (Apache-2.0): slave, 16-bit, all four inputs in TDM (MIC1 and MIC2 are the microphones, MIC3 a copy of the
+// speaker output: the echo reference). Both share the ESP32's one full-duplex I2S port, which is the clock master
+// and runs four 16-bit slots per frame both ways (BCLK 64 x 16 kHz); the ES8311 reads its sample from the first. The I2S side uses the legacy driver of the Arduino ESP32
 // core 2.x.
 #include "Audio.h"
 
@@ -25,6 +26,8 @@ constexpr uint8_t MIC_GAIN = 10;  // ES7210 PGA, 3 dB steps: 30 dB
 constexpr int PIN_MCLK = board::I2S_MCLK, PIN_BCLK = board::I2S_BCLK, PIN_WS = board::I2S_WS,
               PIN_DOUT = board::I2S_DOUT, PIN_DIN = board::I2S_DIN;
 constexpr i2s_port_t PORT = I2S_NUM_0;
+constexpr int SLOTS = 4;  // TDM slots per frame, both ways
+constexpr size_t FRAME_BYTES = SLOTS * sizeof(int16_t);
 
 constexpr uint32_t RING = RATE * 60;           // one minute of queued speech, in PSRAM (1.9 MB)
 constexpr uint32_t PREBUFFER = RATE * 3 / 10;  // start once 300 ms is queued (rides out WiFi hiccups)...
@@ -115,18 +118,20 @@ void adcMute(bool mute) {
     adcUpdate(0x15, 0x03, mute ? 0x03 : 0x00);
 }
 
-// MIC1 and MIC2 powered, with the gain; MIC3 (the speaker loopback) and MIC4 off.
+// All four inputs powered, with the gain (MIC3, the speaker loopback, is weak and needs it too), sent as TDM.
 void adcSelectMics() {
     for (uint8_t r = 0x43; r <= 0x46; r++) adcUpdate(r, 0x10, 0x00);
     adcWrite(0x4B, 0xFF);
     adcWrite(0x4C, 0xFF);
     adcUpdate(0x01, 0x0B, 0x00);  // MIC1/2 clocks on
     adcWrite(0x4B, 0x00);         // MIC1/2 bias, ADC and PGA powered
-    for (uint8_t r = 0x43; r <= 0x44; r++) {
+    adcUpdate(0x01, 0x15, 0x00);  // MIC3/4 clocks on
+    adcWrite(0x4C, 0x00);         // MIC3/4 powered
+    for (uint8_t r = 0x43; r <= 0x46; r++) {
         adcUpdate(r, 0x10, 0x10);
         adcUpdate(r, 0x0F, MIC_GAIN);
     }
-    adcWrite(0x12, 0x00);  // two channels: plain I2S, no TDM
+    adcWrite(0x12, 0x02);  // TDM: the four channels on the one data line
 }
 
 bool adcInit() {
@@ -161,12 +166,12 @@ bool adcInit() {
 }
 
 void writeSilence(int ms) {
-    static int16_t zeros[256 * 2] = {0};
+    static int16_t zeros[256 * SLOTS] = {0};
     int frames = RATE * ms / 1000;
     while (frames > 0) {
         const int n = frames > 256 ? 256 : frames;
         size_t done;
-        i2s_write(PORT, zeros, n * 4, &done, portMAX_DELAY);
+        i2s_write(PORT, zeros, n * FRAME_BYTES, &done, portMAX_DELAY);
         frames -= n;
     }
 }
@@ -181,7 +186,7 @@ void ampOff() {
 
 // Drains the ring into I2S. The I2S write blocks, which paces this task at the sample rate.
 void player(void*) {
-    static int16_t st[256 * 2];
+    static int16_t st[256 * SLOTS];
     uint32_t firstMs = 0, idleSince = 0, underruns = 0, played = 0;
     bool waiting = false;
     float smooth = 0;
@@ -240,7 +245,7 @@ void player(void*) {
         float sum = 0;
         for (uint32_t i = 0; i < n; i++) {
             const int16_t v = ring[(t + i) % RING];
-            st[2 * i] = st[2 * i + 1] = v;
+            for (int k = 0; k < SLOTS; k++) st[SLOTS * i + k] = v;
             sum += (float)v * v;
         }
         tail.store(t + n);
@@ -252,7 +257,7 @@ void player(void*) {
         outLevel = (uint8_t)smooth;
         soundMs = millis();
         size_t done;
-        i2s_write(PORT, st, n * 4, &done, portMAX_DELAY);
+        i2s_write(PORT, st, n * FRAME_BYTES, &done, portMAX_DELAY);
     }
 }
 
@@ -282,7 +287,9 @@ bool begin() {
     cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_RX);
     cfg.sample_rate = RATE;
     cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
-    cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
+    cfg.channel_format = I2S_CHANNEL_FMT_MULTIPLE;
+    cfg.chan_mask = (i2s_channel_t)(I2S_TDM_ACTIVE_CH0 | I2S_TDM_ACTIVE_CH1 | I2S_TDM_ACTIVE_CH2 | I2S_TDM_ACTIVE_CH3);
+    cfg.total_chan = SLOTS;
     cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
     cfg.intr_alloc_flags = 0;
     cfg.dma_buf_count = 8;
@@ -329,11 +336,11 @@ void setMic(bool on) {
     if (ready) adcMute(!on);
 }
 
-size_t readMic(int16_t* stereo, size_t frames, uint32_t waitMs) {
+size_t readMic(int16_t* slots, size_t frames, uint32_t waitMs) {
     if (!ready || !micOn) return 0;
     size_t got = 0;
-    i2s_read(PORT, stereo, frames * 4, &got, pdMS_TO_TICKS(waitMs));
-    return got / 4;
+    i2s_read(PORT, slots, frames * FRAME_BYTES, &got, pdMS_TO_TICKS(waitMs));
+    return got / FRAME_BYTES;
 }
 
 size_t play(const int16_t* mono, size_t n) {

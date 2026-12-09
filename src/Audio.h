@@ -15,8 +15,12 @@ enum class Chime : uint8_t { Listen, Done, Error, Alarm, Attention, VolumeUp, Vo
 bool begin();                     // after expander::begin() (the I2C bus and the amplifier)
 void setVolume(uint8_t percent);  // 0 = silent
 void setMic(bool on);             // powers the ADC path up (0 dB) or mutes it
-// Microphone: stereo 16-bit frames at 16 kHz from the ES7210 (MIC1 left, MIC2 right). Returns the frames read.
-size_t readMic(int16_t* stereo, size_t frames, uint32_t waitMs);
+// Microphone: frames of four 16-bit slots at 16 kHz from the ES7210, in TDM: the two microphones and the speaker
+// loopback. Returns the frames read.
+constexpr int MIC_SLOTS = 4;
+constexpr int MIC_SLOT = 0;  // MIC1 (slot 2 is MIC2); measured on the board
+constexpr int REF_SLOT = 3;  // MIC3, the speaker loopback; slot 1 is empty
+size_t readMic(int16_t* slots, size_t frames, uint32_t waitMs);
 
 // Streamed playback (mono, 16 kHz). Queues up to a minute; returns the samples accepted.
 size_t play(const int16_t* mono, size_t samples);

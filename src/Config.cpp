@@ -35,6 +35,7 @@ void Config::load() {
     chimes = p.getBool("chimes", chimes);
     // "search2": the default went from off to on, so an off saved under the old key is not carried over.
     webSearch = p.getBool("search2", webSearch);
+    bargeIn = p.getBool("barge", bargeIn);
     p.end();
     if (agentName.length() == 0) agentName = "Grok";
     if (voice.length() == 0) voice = "ara";
@@ -55,6 +56,7 @@ void Config::save() const {
     p.putBool("wake", wakeWord);
     p.putBool("chimes", chimes);
     p.putBool("search2", webSearch);
+    p.putBool("barge", bargeIn);
     p.putString("cal", calendarUrl);
     p.putString("tuyadc", tuyaRegion);
     p.putString("tuyaid", tuyaId);

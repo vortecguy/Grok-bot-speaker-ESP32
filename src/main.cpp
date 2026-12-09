@@ -22,6 +22,7 @@
 #include "Audio.h"
 #include "Calendar.h"
 #include "Config.h"
+#include "Echo.h"
 #include "Expander.h"
 #include "Grok.h"
 #include "Home.h"
@@ -62,6 +63,7 @@ WiFiManagerParameter pPersona("persona", "Extra instructions for Grok (optional)
 WiFiManagerParameter pFollow("follow", "Discussion mode: keep listening this many seconds after an answer (0 = off)", "", 2);
 WiFiManagerParameter pWake("wake", "Listen for \"Hey Grok\" (1 = yes; heard on the device only)", "", 1);
 WiFiManagerParameter pChimes("chimes", "Tones when listening starts and ends (1 = yes)", "", 1);
+WiFiManagerParameter pBarge("barge", "Talk over Grok to interrupt it (1 = yes)", "", 1);
 WiFiManagerParameter pSearch("search", "Let Grok search the web and X (1 = yes)", "", 1);
 WiFiManagerParameter pVol("vol", "Speaker volume %", "", 3);
 WiFiManagerParameter pTz("tz", "Time zone (POSIX). US Central = CST6CDT,M3.2.0,M11.1.0; Eastern = EST5EDT,M3.2.0,M11.1.0", "", 63);
@@ -114,6 +116,7 @@ void fillParams() {
     setNum(pWake, config.wakeWord);
     setNum(pChimes, config.chimes);
     setNum(pSearch, config.webSearch);
+    setNum(pBarge, config.bargeIn);
     setNum(pVol, config.volume);
     pTz.setValue(config.timezone.c_str(), pTz.getValueLength());
     setNum(pH24, config.use24h);
@@ -181,6 +184,7 @@ void onSaveParams() {
     config.wakeWord = clampInt(pWake.getValue(), 0, 1, config.wakeWord);
     config.chimes = clampInt(pChimes.getValue(), 0, 1, config.chimes);
     config.webSearch = clampInt(pSearch.getValue(), 0, 1, config.webSearch);
+    config.bargeIn = clampInt(pBarge.getValue(), 0, 1, config.bargeIn);
     config.volume = clampInt(pVol.getValue(), 0, 100, config.volume);
     String tz = pTz.getValue();
     tz.trim();
@@ -296,6 +300,7 @@ void talk(const String& prompt = String()) {
     s.instructions = instructions();
     s.followUpSec = config.followUpSec;
     s.webSearch = config.webSearch;
+    s.bargeIn = config.bargeIn;
     s.chimes = config.chimes;
     grok::start(s);
 }
@@ -492,7 +497,7 @@ void setup() {
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
-                                    &pSearch, &pVol, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
+                                    &pSearch, &pBarge, &pVol, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn}) {
         wm.addParameter(p);
     }
@@ -556,9 +561,12 @@ void loop() {
     static uint32_t lastMicLog = 0;
     if ((int32_t)(micLogUntil - millis()) > 0 && millis() - lastMicLog >= 250) {
         lastMicLog = millis();
-        float l, r, dc, corr;
-        wake::stats(l, r, dc, corr);
-        Serial.printf("[mic] level %u  rms L %.0f R %.0f  dc %.0f  corr %.2f\n", wake::level(), l, r, dc, corr);
+        float p[6];
+        uint32_t us;
+        wake::stats(p, us);
+        Serial.printf("[mic] level %3u  mic %5.0f  ref %5.0f  cancelled %5.0f  suppressed %5.0f  echo %u us avg, %u max\n",
+                      wake::level(), p[audio::MIC_SLOT], p[audio::REF_SLOT], p[4], p[5], (unsigned)echo::averageUs(),
+                      (unsigned)us);
     }
     // The hotspot opened by itself (saved WiFi slow to join) closes once WiFi is back.
     if (wm.getConfigPortalActive() && !portalByUser && WiFi.status() == WL_CONNECTED) {

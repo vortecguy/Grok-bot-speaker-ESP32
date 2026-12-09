@@ -17,6 +17,7 @@
 #include <tensorflow/lite/experimental/microfrontend/lib/frontend_util.h>
 
 #include "Audio.h"
+#include "Echo.h"
 
 extern const uint8_t wake_model_start[] asm("_binary_src_voice_hey_grok_tflite_start");
 
@@ -47,11 +48,14 @@ int inZero = 0;
 volatile bool on = false;
 volatile bool detect = true;
 volatile bool capturing = false;
+volatile bool hearOverSpeaker = false;
+constexpr uint32_t ECHO_RUN_MS = 1000;  // the echo canceller runs while the speaker plays and this long after
 volatile bool flag = false;
 volatile uint32_t heardMs = 0;
 volatile uint8_t micLevel = 0;
-volatile float statRmsL = 0, statRmsR = 0, statDcL = 0, statCorr = 0;  // the last step's raw figures (diagnostics)
-volatile float statPeakL = 0;  // the loudest step's RMS since stats() was last called
+volatile float statPeak[audio::MIC_SLOTS + 2] = {0};  // each slot's, the echo-cancelled microphone's and the
+                                                     // echo-suppressed one's loudest 10 ms RMS since stats()
+volatile uint32_t statEchoUs = 0;                    // the echo canceller's slowest frame since stats()
 
 int16_t* cap = nullptr;
 std::atomic<uint32_t> capHead{0};  // written by the microphone task
@@ -78,8 +82,11 @@ void pushCapture(const int16_t* mono, int n) {
 }
 
 void listen(void*) {
-    static int16_t stereo[STEP_SAMPLES * 2];
+    static int16_t slots[STEP_SAMPLES * audio::MIC_SLOTS];
     static int16_t mono[STEP_SAMPLES];
+    static int16_t ref[STEP_SAMPLES];
+    static int16_t suppressed[STEP_SAMPLES];
+    static_assert(STEP_SAMPLES == echo::FRAME, "the echo canceller works on the wake word's 10 ms steps");
     uint8_t recent[WINDOW] = {0};
     int frames = 0, inferences = 0, slot = 0;
     uint32_t quietUntil = 0;
@@ -92,22 +99,38 @@ void listen(void*) {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
-        const size_t got = audio::readMic(stereo, STEP_SAMPLES, 100);
+        const size_t got = audio::readMic(slots, STEP_SAMPLES, 100);
         if (got != STEP_SAMPLES) continue;
-        float sum = 0, sumR = 0, sumLR = 0, dc = 0;
-        for (int i = 0; i < STEP_SAMPLES; i++) {
-            mono[i] = stereo[2 * i];
-            const float l = stereo[2 * i], r = stereo[2 * i + 1];
-            sum += l * l;
-            sumR += r * r;
-            sumLR += l * r;
-            dc += l;
+        for (int k = 0; k < audio::MIC_SLOTS; k++) {
+            float s = 0;
+            for (int i = 0; i < STEP_SAMPLES; i++) s += (float)slots[audio::MIC_SLOTS * i + k] * slots[audio::MIC_SLOTS * i + k];
+            const float rms = sqrtf(s / STEP_SAMPLES);
+            if (rms > statPeak[k]) statPeak[k] = rms;
         }
-        statRmsL = sqrtf(sum / STEP_SAMPLES);
-        if (statRmsL > statPeakL) statPeakL = statRmsL;
-        statRmsR = sqrtf(sumR / STEP_SAMPLES);
-        statDcL = dc / STEP_SAMPLES;
-        statCorr = sum > 0 && sumR > 0 ? sumLR / sqrtf(sum * sumR) : 0;
+        for (int i = 0; i < STEP_SAMPLES; i++) {
+            mono[i] = slots[audio::MIC_SLOTS * i + audio::MIC_SLOT];
+            ref[i] = slots[audio::MIC_SLOTS * i + audio::REF_SLOT];
+        }
+        // The echo canceller only while there is an echo (it costs ~4.6 ms a frame); the wake word isn't listening
+        // then, so the time is free. Otherwise the microphone passes through untouched.
+        if (audio::playing() || millis() - audio::lastSoundMs() < ECHO_RUN_MS) {
+            echo::process(mono, ref, mono, suppressed);
+            if (echo::lastUs() > statEchoUs) statEchoUs = echo::lastUs();
+        } else {
+            memcpy(suppressed, mono, sizeof suppressed);
+        }
+        {
+            float s = 0;
+            for (int16_t v : suppressed) s += (float)v * v;
+            const float rms = sqrtf(s / STEP_SAMPLES);
+            if (rms > statPeak[audio::MIC_SLOTS + 1]) statPeak[audio::MIC_SLOTS + 1] = rms;
+        }
+        float sum = 0;
+        for (int i = 0; i < STEP_SAMPLES; i++) sum += (float)mono[i] * mono[i];
+        {
+            const float rms = sqrtf(sum / STEP_SAMPLES);
+            if (rms > statPeak[audio::MIC_SLOTS]) statPeak[audio::MIC_SLOTS] = rms;
+        }
         const float rms = sqrtf(sum / STEP_SAMPLES);
         const float lvl = rms < 60 ? 0 : fminf(255.f, (log10f(rms) - 1.8f) * 110.f);
         smooth = lvl > smooth ? lvl : smooth * 0.8f + lvl * 0.2f;
@@ -118,6 +141,7 @@ void listen(void*) {
         const bool echo = audio::queuedPos() != audio::playedPos() || millis() - audio::lastSoundMs() < ECHO_TAIL_MS;
         if (capturing) {
             if (!echo) pushCapture(mono, STEP_SAMPLES);
+            else if (hearOverSpeaker) pushCapture(suppressed, STEP_SAMPLES);
             needReset = true;
             continue;
         }
@@ -224,6 +248,7 @@ bool loadModel() {
 bool begin() {
     cap = (int16_t*)ps_malloc(CAPTURE * sizeof(int16_t));
     if (!cap) return false;
+    if (!echo::begin()) Serial.println("[echo] no memory for the echo canceller");
     const bool model = loadModel();  // without it the microphone still works for tap-to-talk
     xTaskCreatePinnedToCore(listen, "mic", 8192, nullptr, 3, nullptr, 0);
     return model;
@@ -242,12 +267,13 @@ bool heard() {
 uint32_t lastHeardMs() { return heardMs; }
 uint8_t level() { return micLevel; }
 
-void stats(float& rmsL, float& rmsR, float& dcL, float& corr) {
-    rmsL = statPeakL;
-    statPeakL = 0;
-    rmsR = statRmsR;
-    dcL = statDcL;
-    corr = statCorr;
+void stats(float peak[6], uint32_t& echoUs) {
+    for (int k = 0; k <= audio::MIC_SLOTS + 1; k++) {
+        peak[k] = statPeak[k];
+        statPeak[k] = 0;
+    }
+    echoUs = statEchoUs;
+    statEchoUs = 0;
 }
 
 void startCapture() {
@@ -257,6 +283,8 @@ void startCapture() {
 }
 
 void stopCapture() { capturing = false; }
+
+void setHearOverSpeaker(bool v) { hearOverSpeaker = v; }
 
 size_t available() { return capHead.load() - capTail.load(); }
 

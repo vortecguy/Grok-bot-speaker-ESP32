@@ -26,6 +26,9 @@ struct Session {
     uint8_t followUpSec = 16;
     bool webSearch = true;
     bool chimes = true;
+    // Barge-in: while Grok talks, the echo-cancelled microphone is still sent, so the server hears the user over it
+    // and stops the answer. Off: the microphone is held back until the answer has played (a tap still stops it).
+    bool bargeIn = true;
     String functions;  // JSON array of function tools Grok may call (see assistant::functionsJson)
     // Runs a function call on the grok task; returns the result for Grok. Sets end to hang up after the answer.
     String (*tool)(const String& name, const String& args, bool& end) = nullptr;

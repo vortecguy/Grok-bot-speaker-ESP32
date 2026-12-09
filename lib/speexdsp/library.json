@@ -1,0 +1,22 @@
+{
+  "name": "speexdsp",
+  "version": "1.2.1",
+  "description": "SpeexDSP 1.2.1 (xiph.org): the acoustic echo canceller and the preprocessor only, floating point. Unmodified sources; speexdsp_config_types.h written for stdint, os_support_custom.h added (memory placement, console messages) and config.h (single-precision maths). BSD licence: LICENSES/SpeexDSP.txt.",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src",
+    "flags": [
+      "-DHAVE_CONFIG_H",
+      "-DFLOATING_POINT",
+      "-DOS_SUPPORT_CUSTOM",
+      "-DUSE_SMALLFT",
+      "-DEXPORT=",
+      "-O2",
+      "-Iinclude",
+      "-Wno-unused-variable",
+      "-Wno-unused-but-set-variable",
+      "-fsingle-precision-constant",
+      "-Isrc"
+    ]
+  }
+}
