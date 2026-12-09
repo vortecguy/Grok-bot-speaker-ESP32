@@ -6,3 +6,5 @@ test/host/build/
 *.env
 secrets.h
 .vscode/
+CLAUDE.md
+BRIEF.md
