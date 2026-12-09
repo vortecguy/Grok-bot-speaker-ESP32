@@ -1,7 +1,7 @@
 .pio/
 test/host/build/
 .DS_Store
-reference/
+/reference/
 .env
 *.env
 secrets.h
