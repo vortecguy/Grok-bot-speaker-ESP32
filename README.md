@@ -45,7 +45,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Feature | How |
 |---|---|
 | WiFi | WiFiManager. First boot opens the hotspot `GrokBot-xxxxxx` (no password; the light blinks blue). Hold the talk button 6 s to reopen it. |
-| Sign in | Once online without a key the light blinks red. Open the device's page (`http://grokbot.local/` or its address) and Setup, and paste an xAI API key from console.x.ai; the device checks it with `GET /v1/api-key`. |
+| Sign in | Once online without a key the light blinks red. Open the device's page (`http://grokbot-<name>.local/`, see Network name) and Setup, and paste an xAI API key from console.x.ai; the device checks it with `GET /v1/api-key`. |
 | Discussion mode | After each answer it keeps listening for `followUpSec` (default 16 s) for a follow-up, then hangs up with a tone. "Stop", "thank you", "that's all" and the like end it at once (matched on the device, and Grok can also call `end_conversation`). |
 | Talk over Grok | Echo cancelling (SpeexDSP) with the ES7210's speaker loopback channel as the reference, so the microphone stays open while Grok speaks and the server's voice detection stops the answer when you talk. Setting "Talk over Grok to interrupt it". |
 | Timers | "Set a 5 minute timer for eggs". When one finishes: the light flashes and it beeps, then Grok says "Your eggs timer is done", then two rounds of beeps with the mic open, and again, for up to 5 minutes. "Stop" or "thank you", a tap, or "Hey Grok" silences it. Kept in RAM. |
@@ -53,6 +53,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
 | Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com with the Smart Life app linked; paste its Access ID and Secret on the settings page (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
+| Network name | Each unit answers to `grokbot-<name>.local`, the device name made DNS-safe (Kitchen: `grokbot-kitchen.local`), or `grokbot-<the hotspot's six characters>.local` before it has a name; the router's device list shows the same. It also takes `grokbot.local` when no other device answers to it, so a home with one unit keeps the short address. Grok tells you the address when asked how to change its settings. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 
 ## Settings page
@@ -134,8 +135,6 @@ announce, `x` hang up.
 
 - **Spoken notices.** Messages the display edition showed on screen (sign-in problems, a reminder while offline)
   are only logged to serial; the light shows the state but doesn't say why.
-- **`grokbot.local` clash.** Every unit, speaker or display, answers to the same mDNS name; with more than one,
-  use each device's IP address.
 - **Drop-in with the speaker** hasn't been tested against a display unit yet.
 - **Calendar time zones.** An event's TZID is taken to be the device's own time zone.
 

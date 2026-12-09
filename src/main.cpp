@@ -2,7 +2,8 @@
 // status light instead of a screen.
 //
 // Start-up: no saved WiFi -> setup hotspot "GrokBot-xxxxxx" (WiFiManager). Once online, the xAI API key is pasted
-// on the device's own settings page ("sign in"), at http://<ip>/ and http://grokbot.local/.
+// on the device's own settings page ("sign in"), at http://<ip>/ and http://grokbot-<name>.local/ (also
+// http://grokbot.local/ when no other device has it).
 //
 // Buttons, along the board from the power end: RESET, BOOT, K3, K2, K1. K3 (or BOOT) is the talk button: tap to
 // talk (while Grok talks: stop it and listen; also stops a ringing alarm, hangs up a drop-in and sends a recording
@@ -16,6 +17,7 @@
 #include <WiFiManager.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/platform.h>
+#include <mdns.h>
 #include <time.h>
 
 #include "Assistant.h"
@@ -40,6 +42,9 @@ namespace {
 
 WiFiManager wm;
 String apName;
+String hotspotId;   // six hex digits from the MAC address, as in the hotspot's name
+String mdnsHost;    // the name this device answers to on the network, without ".local"
+bool shortName = false;  // also answering to grokbot.local
 
 bool portalByUser = false;  // the hotspot was opened on purpose (long press / no WiFi saved)
 bool online = false;        // onConnected() has run for the current connection
@@ -140,6 +145,44 @@ String deviceName() {
     return String("Grok Bot ") + id;
 }
 
+// This device's own name on the network, so several Grok Bots don't all claim grokbot.local: "grokbot-" and the
+// device name made safe for DNS ("Kitchen" -> grokbot-kitchen), or the hotspot's six characters until it has a name.
+String hostName() {
+    String s;
+    for (char c : config.deviceName) {
+        c = tolower((unsigned char)c);
+        if (isalnum((unsigned char)c)) s += c;
+        else if (s.length() && s[s.length() - 1] != '-') s += '-';
+    }
+    while (s.endsWith("-")) s.remove(s.length() - 1);
+    if (s.length() > 40) s.remove(40);
+    while (s.endsWith("-")) s.remove(s.length() - 1);
+    return "grokbot-" + (s.length() ? s : hotspotId);
+}
+
+// mDNS under hostName(), and grokbot.local as well when nothing else on the network answers to it (a home with
+// one Grok Bot keeps the short address). Run when the device comes online and when its name changes.
+void startMdns() {
+    MDNS.end();
+    shortName = false;
+    mdnsHost = hostName();
+    if (!MDNS.begin(mdnsHost.c_str())) {
+        Serial.println("[mdns] failed to start");
+        return;
+    }
+    MDNS.addService("http", "tcp", 80);
+    esp_ip4_addr_t other;
+    if (mdns_query_a("grokbot", 1500, &other) == ESP_OK) {
+        Serial.printf("[mdns] %s.local (grokbot.local is taken by " IPSTR ")\n", mdnsHost.c_str(), IP2STR(&other));
+        return;
+    }
+    mdns_ip_addr_t self = {};
+    self.addr.type = ESP_IPADDR_TYPE_V4;
+    self.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
+    shortName = mdns_delegate_hostname_add("grokbot", &self) == ESP_OK;
+    Serial.printf("[mdns] %s.local%s\n", mdnsHost.c_str(), shortName ? " and grokbot.local" : "");
+}
+
 void applyIntercom() { intercom::configure(deviceName(), config.houseCode, config.allowDropIn); }
 
 bool intercomBusy() {
@@ -215,6 +258,7 @@ void onSaveParams() {
     else if (haTok.length()) config.haToken = haTok;
     String devName = pDevName.getValue();
     devName.trim();
+    const bool renamed = devName != config.deviceName;
     config.deviceName = devName;
     String house = pHouse.getValue();
     house.trim();
@@ -231,6 +275,10 @@ void onSaveParams() {
     applyMic();
     setenv("TZ", config.timezone.c_str(), 1);
     tzset();
+    if (renamed) {
+        WiFi.setHostname(hostName().c_str());  // the router sees it at the next DHCP renewal
+        if (online) startMdns();
+    }
     fillParams();  // never echo the key back into the page
     Serial.println("[setup] settings saved");
 }
@@ -270,6 +318,11 @@ String instructions() {
              "prices or what is happening nearby, rather than saying you don't know.";
     else
         s += " You can't search the web in this conversation.";
+    // With no screen, Grok is how the user finds the settings page.
+    s += " If the user asks how to change your settings, your WiFi or your name, tell them to open http://" +
+         mdnsHost + ".local/ on a phone or computer on the same WiFi" +
+         (WiFi.status() == WL_CONNECTED ? " (or http://" + WiFi.localIP().toString() + "/)" : String("")) +
+         ", choose Setup, and save. Spell the address out naturally, saying dash and dot.";
     s += assistant::instructions();
     if (config.persona.length()) s += " " + config.persona;
     return s;
@@ -325,8 +378,7 @@ void onConnected() {
     online = true;
     Serial.printf("[wifi] online, %s\n", WiFi.localIP().toString().c_str());
     configTzTime(config.timezone.c_str(), "pool.ntp.org", "time.google.com");
-    MDNS.end();
-    if (MDNS.begin("grokbot")) MDNS.addService("http", "tcp", 80);
+    startMdns();
     wm.startWebPortal();
     keyCheckPending = config.hasKey();
 }
@@ -486,6 +538,7 @@ void setup() {
     const uint64_t mac = ESP.getEfuseMac();
     char id[8];
     snprintf(id, sizeof id, "%06x", (unsigned)((mac >> 24) & 0xFFFFFF));
+    hotspotId = id;
     apName = String("GrokBot-") + id;
     // An open hotspot: with no screen there is nowhere to show a password (BRIEF.md, "Replacing the screen").
     Serial.printf("[setup] hotspot %s\n", apName.c_str());
@@ -493,7 +546,7 @@ void setup() {
     updateLight();
 
     WiFi.mode(WIFI_STA);
-    WiFi.setHostname("grokbot");
+    WiFi.setHostname(hostName().c_str());  // shown in the router's list of devices
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,

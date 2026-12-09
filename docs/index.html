@@ -171,8 +171,8 @@ th,td{padding:5px 8px}
       <ol class="steps">
         <li><b>Flash the firmware.</b>See Firmware below.</li>
         <li><b>Power it up.</b>The light blinks blue: Grok Bot has opened its setup hotspot, <code>GrokBot-</code> followed by six characters. It has no password.</li>
-        <li><b>Join the hotspot and pick your WiFi.</b>On your phone, join that network. A page opens (if it doesn't, browse to <code>http://192.168.4.1</code>); tap Configure WiFi, choose your home network and enter its password.</li>
-        <li><b>Sign in.</b>Put the phone back on your home WiFi and open <code>http://grokbot.local/</code> (or the address your router gave the device), then Setup. Paste an API key from <a href="https://console.x.ai">console.x.ai</a> and save. Until a working key is saved the light blinks red.</li>
+        <li><b>Join the hotspot and pick your WiFi.</b>On your phone, join that network. A page opens (if it doesn't, browse to <code>http://10.42.0.1</code>); tap Configure WiFi, choose your home network and enter its password.</li>
+        <li><b>Sign in.</b>Put the phone back on your home WiFi and open <code>http://grokbot-a1b2c3.local/</code>, with the six characters from the hotspot's name in place of a1b2c3, then Setup. If it's the only Grok Bot on your WiFi, <code>http://grokbot.local/</code> works too. Paste an API key from <a href="https://console.x.ai">console.x.ai</a> and save. Until a working key is saved the light blinks red.</li>
         <li><b>Say <q>Hey Grok</q>.</b>A tone plays and the light turns orange: ask away.</li>
       </ol>
     </div>
@@ -307,7 +307,7 @@ th,td{padding:5px 8px}
 <section id="settings" class="band" style="background:var(--panel)">
   <div class="wrap">
     <h2>Settings page</h2>
-    <p class="intro">Open <code>http://grokbot.local/</code> or the device's address on your network, then Setup. Secret fields are left blank to keep what is saved; type <code>-</code> to remove one.</p>
+    <p class="intro">Each Grok Bot has its own address made from its name: one named Kitchen is <code>http://grokbot-kitchen.local/</code>. Open it, then Setup. Forgot it? Ask <q>Hey Grok, how do I change your settings?</q> Secret fields are left blank to keep what is saved; type <code>-</code> to remove one.</p>
     <div class="shots">
       <figure><img src="img/settings_grok.png" alt="Settings: xAI key, agent name, voice, instructions, discussion mode, wake word, tones, search, talk over Grok, volume, time zone" width="960" height="2080" loading="lazy"><figcaption>Grok and general settings.</figcaption></figure>
       <figure><img src="img/settings_more.png" alt="Settings: calendar, Smart Life, Home Assistant, drop-in" width="960" height="2840" loading="lazy"><figcaption>Calendar, smart home and drop-in.</figcaption></figure>
@@ -342,7 +342,7 @@ th,td{padding:5px 8px}
         <tr><td>It doesn't answer <q>Hey Grok</q></td><td>Speak a little closer, or tap the talk button instead.</td></tr>
         <tr><td>It stops talking by itself</td><td>Loud noise near it can count as an interruption. Turn <q>Talk over Grok</q> off on the settings page.</td></tr>
         <tr><td>It hangs up before you finish</td><td>Raise Discussion mode on the settings page.</td></tr>
-        <tr><td><code>grokbot.local</code> doesn't open</td><td>Use the device's address from your router's list of devices. With several Grok Bots, each needs its own address.</td></tr>
+        <tr><td>The settings page doesn't open</td><td>Ask Grok for its address. The <code>.local</code> names need the phone or computer on the same WiFi; otherwise use the IP address Grok gives, or find <code>grokbot-…</code> in your router's list of devices.</td></tr>
         <tr><td>Meeting times are an hour off</td><td>Set the Time zone. Events made in another time zone are read as local time.</td></tr>
         <tr><td>Smart home commands fail</td><td>Check the data center code, and that the Tuya developer plan hasn't lapsed.</td></tr>
         <tr><td>Moved house or changed WiFi</td><td>Hold the talk button for 6 seconds; the light blinks blue and the setup hotspot opens again.</td></tr>
