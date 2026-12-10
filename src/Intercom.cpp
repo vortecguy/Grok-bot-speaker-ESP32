@@ -41,8 +41,10 @@ constexpr float VAD_MIN_RMS = 200;     // raw microphone level that can count as
 constexpr int32_t SEND_GAIN = 6;       // the microphone is quiet; limited per frame so it doesn't clip
 constexpr uint32_t REC_WAIT_MS = 8000, REC_END_SILENCE_MS = 1500, REC_MAX_MS = 20000;
 constexpr size_t REC_MAX = audio::RATE * REC_MAX_MS / 1000 + audio::RATE;
-constexpr size_t INTRO_MAX = audio::RATE * 6;
-constexpr size_t BLOB_MAX = 64 + (REC_MAX + INTRO_MAX) * 2 + OVERHEAD;
+constexpr size_t INTRO_MAX = audio::RATE * 20;          // with a message Grok says
+// The most audio one announcement carries: what every unit accepts (an intro of up to 6 s used to be the limit).
+constexpr size_t PCM_MAX = REC_MAX + audio::RATE * 6;
+constexpr size_t BLOB_MAX = 64 + PCM_MAX * 2 + OVERHEAD;
 constexpr size_t MAX_INCOMING = 3;
 
 struct Peer {
@@ -107,6 +109,7 @@ uint32_t recStartMs = 0;
 int16_t* introBuf = nullptr;
 std::atomic<size_t> introN{0};
 std::atomic<bool> introOk{false};
+std::atomic<bool> recVoice{true};  // this announcement records the user's voice
 std::vector<Incoming> incoming;  // under lock
 bool playing = false;            // loop task
 uint32_t playEndPos = 0;
@@ -592,7 +595,9 @@ void sendAnnouncement() {
             if (p.name.length() && millis() - p.seenMs < PEER_TTL_MS) to.push_back(p);
     }
     if (to.empty()) return setNotice("No other Grok Bots are online");
-    const size_t intro = introOk ? introN.load() : 0;
+    const size_t intro = std::min(introOk ? introN.load() : 0, PCM_MAX);
+    recN = std::min(recN, PCM_MAX - intro);
+    if (intro + recN == 0) return setNotice("No announcement was recorded");
     const size_t nameLen = std::min<size_t>(nm.length(), 40);
     const size_t len = 13 + nameLen + (intro + recN) * 2;
     uint8_t* pt = (uint8_t*)ps_malloc(len);
@@ -655,6 +660,14 @@ void recTick() {
     const Rec r = recSt.load();
     if (r == Rec::Pending) {
         if (!idleNow || callSt != Call::None || playing) return;
+        if (!recVoice) {  // Grok said the whole message: send it
+            recN = 0;
+            recSt = Rec::Sending;
+            sendAnnouncement();
+            introOk = false;
+            recSt = Rec::None;
+            return;
+        }
         if (!micNow) {
             recSt = Rec::None;
             return setNotice("The microphone is off");
@@ -770,7 +783,6 @@ void configure(const String& name, const String& code, bool drop) {
     String c = code;
     c.trim();
     Lock l;
-    if (n != myName) introOk = false;  // the intro says the name
     if (c != houseCode) {
         rekey = true;
         peers.clear();
@@ -865,13 +877,15 @@ String peer() {
 
 bool hearingPeer() { return callSt == Call::Live && audio::speaking(); }
 
-void announce() {
-    if (recSt == Rec::None) recSt = Rec::Pending;
+void announce(bool recordVoice) {
+    if (recSt != Rec::None) return;
+    introOk = false;  // each announcement gets its own intro (it may carry the message)
+    recVoice = recordVoice;
+    recSt = Rec::Pending;
 }
 
 void stopRecording() { recStopReq = true; }
 Rec recording() { return recSt.load(); }
-bool introReady() { return introOk; }
 
 int16_t* introBuffer(size_t& maxSamples) {
     maxSamples = introBuf ? INTRO_MAX : 0;

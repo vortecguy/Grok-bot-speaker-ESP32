@@ -38,14 +38,14 @@ Call call();
 String peer();       // who the call is with
 bool hearingPeer();  // the other side's voice is playing
 
-// Announcements. announce() records once the device is idle.
+// Announcements. Once the device is idle, announce() records the user's voice and sends it after the intro; with
+// recordVoice false the intro alone is sent (Grok has said the whole message).
 enum class Rec : uint8_t { None, Pending, Waiting, Recording, Sending };
-void announce();
+void announce(bool recordVoice = true);
 void stopRecording();  // a tap: send what has been recorded
 Rec recording();
-// The intro "Announcement from <name>" in Grok's voice. Until it has been captured, the announce tool asks Grok to
-// say it and captures that reply into introBuffer(), then calls introDone().
-bool introReady();
+// The intro in Grok's voice ("Announcement from <name>.", or with the message): for each announcement the announce
+// tool asks Grok to say it and captures that reply into introBuffer(), then calls introDone().
 int16_t* introBuffer(size_t& maxSamples);
 void introDone(size_t samples);
 

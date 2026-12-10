@@ -331,7 +331,7 @@ String functionsJson() {
         f += R"JSON(,
 {"type":"function","name":"intercom_devices","description":"List the other Grok Bot devices in the home that are online, by name.","parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"drop_in","description":"Drop in on another Grok Bot in the home: opens a two-way audio call to it at once. Use when the user says 'drop in on <name>' or 'call the <name>'. The conversation with you ends and the call starts.","parameters":{"type":"object","properties":{"device":{"type":"string","description":"The device's name, e.g. Kitchen"}},"required":["device"]}},
-{"type":"function","name":"make_announcement","description":"Make an announcement on every other Grok Bot in the home in the user's own voice. Use when the user says 'announce' or 'make an announcement'. Don't ask what to announce: after a tone the device records what the user says next and sends it.","parameters":{"type":"object","properties":{}}})JSON";
+{"type":"function","name":"make_announcement","description":"Make an announcement on every other Grok Bot in the home. Use when the user says 'announce' or 'make an announcement'. If the user already said what to announce ('announce that dinner is ready'), pass it as message, worded as they said it: it is sent at once in your voice. Otherwise leave message out and don't ask what to announce: after a tone the device records what the user says next and sends it in their own voice.","parameters":{"type":"object","properties":{"message":{"type":"string","description":"What to announce, if the user said it, e.g. Dinner is ready"}}}})JSON";
     f += "]";
     return f;
 }
@@ -410,14 +410,19 @@ String call(const String& name, const String& args, bool& end) {
         if (intercom::devices().isEmpty()) {
             r = result("No other Grok Bots are online to hear an announcement.");
         } else {
-            intercom::announce();
+            // With a message, Grok says it all and that is sent; without, the user's voice is recorded after a tone.
+            String msg = a["message"] | "";
+            msg.trim();
+            intercom::announce(msg.isEmpty());
             end = true;
             size_t max = 0;
             int16_t* buf = intercom::introBuffer(max);
-            if (!intercom::introReady() && buf) {
+            String say = "Announcement from " + intercom::name() + ".";
+            if (msg.length()) say += " " + msg;
+            if (buf) {
                 // Grok's reply to this becomes the spoken intro the other devices play; the user doesn't hear it.
                 grok::captureNextReply(buf, max, intercom::introDone);
-                r = result("Say exactly these words and nothing else: \"Announcement from " + intercom::name() + ".\"");
+                r = result("Say exactly these words and nothing else: \"" + say + "\"");
             } else {
                 r = result("Recording the announcement.");
             }
