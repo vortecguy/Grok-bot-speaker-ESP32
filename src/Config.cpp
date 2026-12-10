@@ -15,6 +15,7 @@ void Config::load() {
     if (p.isKey("name")) agentName = p.getString("name", agentName);
     if (p.isKey("voice")) voice = p.getString("voice", voice);
     if (p.isKey("persona")) persona = p.getString("persona", persona);
+    if (p.isKey("loc")) location = p.getString("loc", location);
     if (p.isKey("tz")) timezone = p.getString("tz", timezone);
     if (p.isKey("cal")) calendarUrl = p.getString("cal", calendarUrl);
     if (p.isKey("tuyadc")) tuyaRegion = p.getString("tuyadc", tuyaRegion);
@@ -48,6 +49,7 @@ void Config::save() const {
     p.putString("name", agentName);
     p.putString("voice", voice);
     p.putString("persona", persona);
+    p.putString("loc", location);
     p.putString("tz", timezone);
     p.putBool("h24", use24h);
     p.putUChar("vol", volume);

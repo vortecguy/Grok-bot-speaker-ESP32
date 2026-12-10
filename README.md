@@ -53,6 +53,8 @@ Status: **0.1.0, running on the board** (December 2026).
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
 | Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com with the Smart Life app linked; paste its Access ID and Secret on the settings page (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
+| Location | "Your town" on the settings page (e.g. Dallas, Texas) is given to Grok in every conversation, for weather and local questions. |
+| Memory | Each conversation with xAI starts from nothing, so the device keeps what should carry over (`src/Memory.*`, LittleFS on the `spiffs` partition). **Facts:** "remember that my dog is called Biscuit", or anything lasting you mention; Grok saves a short note with its `remember` tool and is given the notes at the start of every conversation (up to 40). "What do you remember about me?", "forget that". **The last conversation:** its transcript is kept, and read by Grok only when you ask to continue it ("let's continue our last conversation"). "Erase what Grok remembers" on the settings page deletes both. |
 | Network name | Each unit answers to `grokbot-<name>.local`, the device name made DNS-safe (Kitchen: `grokbot-kitchen.local`), or `grokbot-<the hotspot's six characters>.local` before it has a name; the router's device list shows the same. It also takes `grokbot.local` when no other device answers to it, so a home with one unit keeps the short address. Grok tells you the address when asked how to change its settings. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 
@@ -73,12 +75,13 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, barge-in, discussion-mode timers |
 | `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, echo cancelling while the speaker plays, capture buffer during a conversation |
 | `src/Echo.*` | SpeexDSP echo canceller (internal RAM) and residual-echo suppressor (PSRAM) |
-| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring), chimes |
+| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring; a longer answer waits in a PSRAM backlog in `Grok.cpp`), chimes |
 | `src/Expander.*` | TCA9555: amplifier enable (EXIO8) and keys K1-K3 (EXIO9-11) |
 | `src/Button.*` | Talk button events (tap, double tap, hold, long hold) and the volume keys |
 | `src/Light.*` | The 7 WS2812 LEDs on GPIO38 (RMT) |
 | `src/Config.*` | Settings in NVS |
 | `src/Assistant.*` | Grok's function tools (timers, reminders, calendar, Home Assistant, end conversation), the alarm, announcements |
+| `src/Memory.*` | Saved facts and the last conversation's transcript (LittleFS), and the remember / forget / recall tools |
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
@@ -94,7 +97,9 @@ Status: **0.1.0, running on the board** (December 2026).
 ## Secrets
 
 None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address, Home
-Assistant token and house code are entered on the device's settings page and kept in its NVS flash.
+Assistant token and house code are entered on the device's settings page and kept in its NVS flash. Saved facts
+and the last conversation's transcript stay in the device's flash too, and are only sent to xAI as part of a
+conversation.
 
 ## Build and flash
 

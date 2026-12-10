@@ -34,6 +34,9 @@ struct Session {
     String (*tool)(const String& name, const String& args, bool& end) = nullptr;
     void (*onGoodbye)() = nullptr;  // the user said stop / thank you (also stops a ringing alarm)
     bool (*keepOpen)() = nullptr;   // while true, a quiet conversation isn't hung up (an alarm is ringing)
+    // What was said, as it is transcribed (who is "User" or "Grok"), and the conversation's end: on the grok task.
+    void (*onTranscript)(const char* who, const char* text) = nullptr;
+    void (*onEnd)() = nullptr;
     String prompt;     // if set, Grok is asked to say this at once (an announcement) instead of waiting for speech
 };
 

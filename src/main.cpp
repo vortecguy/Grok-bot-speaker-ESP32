@@ -31,6 +31,7 @@
 #include "Intercom.h"
 #include "Button.h"
 #include "Light.h"
+#include "Memory.h"
 #include "RootCAs.h"
 #include "Tuya.h"
 #include "Wake.h"
@@ -71,6 +72,8 @@ WiFiManagerParameter pChimes("chimes", "Tones when listening starts and ends (1 
 WiFiManagerParameter pBarge("barge", "Talk over Grok to interrupt it (1 = yes)", "", 1);
 WiFiManagerParameter pSearch("search", "Let Grok search the web and X (1 = yes)", "", 1);
 WiFiManagerParameter pVol("vol", "Speaker volume %", "", 3);
+WiFiManagerParameter pLocation("loc", "Your town and state or country, e.g. Dallas, Texas (for weather and local questions)", "", 60);
+WiFiManagerParameter pForget("forget", "Erase what Grok remembers (saved facts and the last conversation): type 1", "", 1);
 WiFiManagerParameter pTz("tz", "Time zone (POSIX). US Central = CST6CDT,M3.2.0,M11.1.0; Eastern = EST5EDT,M3.2.0,M11.1.0", "", 63);
 WiFiManagerParameter pH24("h24", "24-hour clock (1 = yes)", "", 1);
 WiFiManagerParameter pCalIntro(
@@ -123,6 +126,8 @@ void fillParams() {
     setNum(pSearch, config.webSearch);
     setNum(pBarge, config.bargeIn);
     setNum(pVol, config.volume);
+    pLocation.setValue(config.location.c_str(), pLocation.getValueLength());
+    pForget.setValue("", 1);
     pTz.setValue(config.timezone.c_str(), pTz.getValueLength());
     setNum(pH24, config.use24h);
     pCal.setValue("", pCal.getValueLength());  // secrets are never echoed into the page
@@ -229,6 +234,10 @@ void onSaveParams() {
     config.webSearch = clampInt(pSearch.getValue(), 0, 1, config.webSearch);
     config.bargeIn = clampInt(pBarge.getValue(), 0, 1, config.bargeIn);
     config.volume = clampInt(pVol.getValue(), 0, 100, config.volume);
+    String loc = pLocation.getValue();
+    loc.trim();
+    config.location = loc;
+    if (!strcmp(pForget.getValue(), "1")) memory::eraseAll();
     String tz = pTz.getValue();
     tz.trim();
     if (tz.length()) config.timezone = tz;
@@ -318,6 +327,8 @@ String instructions() {
              "prices or what is happening nearby, rather than saying you don't know.";
     else
         s += " You can't search the web in this conversation.";
+    if (config.location.length())
+        s += " The user is in " + config.location + ": use it for weather and anything local unless they name another place.";
     // With no screen, Grok is how the user finds the settings page.
     s += " If the user asks how to change your settings, your WiFi or your name, tell them to open http://" +
          mdnsHost + ".local/ on a phone or computer on the same WiFi" +
@@ -348,6 +359,8 @@ void talk(const String& prompt = String()) {
     s.tool = assistant::call;
     s.onGoodbye = assistant::dismiss;
     s.keepOpen = assistant::ringing;
+    s.onTranscript = memory::heard;
+    s.onEnd = memory::conversationEnded;
     s.apiKey = config.apiKey;
     s.voice = config.voice;
     s.instructions = instructions();
@@ -526,6 +539,7 @@ void setup() {
     grok::begin();
     home::configure(config.haUrl, config.haToken);
     tuya::configure(config.tuyaRegion, config.tuyaId, config.tuyaSecret);
+    memory::begin();
     assistant::begin();
     assistant::setSpeaker(alarmSpeak);
     calendar::begin();
@@ -550,7 +564,7 @@ void setup() {
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
-                                    &pSearch, &pBarge, &pVol, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
+                                    &pSearch, &pBarge, &pVol, &pLocation, &pForget, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn}) {
         wm.addParameter(p);
     }
@@ -608,7 +622,10 @@ void loop() {
         if (c == 'p') {
             String text = Serial.readStringUntil('\n');
             text.trim();
-            if (ready() && !grok::active() && text.length()) talk(text);
+            if (ready() && !grok::active() && text.length()) {
+                memory::heard("User", text.c_str());  // typed, but kept like speech for the last conversation
+                talk(text);
+            }
         }
     }
     static uint32_t lastMicLog = 0;

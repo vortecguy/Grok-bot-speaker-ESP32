@@ -8,6 +8,7 @@ struct Config {
     String agentName = "Grok";     // used in Grok's instructions
     String voice = "ara";          // Grok voice id (ara, eve, rex, sal, leo, ...)
     String persona;                // extra instructions appended to the built-in ones
+    String location;               // e.g. "Dallas, Texas": for weather and anything local
     String timezone = "CST6CDT,M3.2.0,M11.1.0";  // POSIX TZ, default US Central
     bool use24h = false;
     uint8_t volume = 70;           // speaker, percent

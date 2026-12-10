@@ -26,6 +26,10 @@ constexpr uint32_t CONNECT_TIMEOUT_MS = 12000;
 constexpr uint32_t SETUP_TIMEOUT_MS = 4000;         // session.updated; audio waits in the capture buffer
 constexpr uint32_t FIRST_TURN_TIMEOUT_MS = 8000;    // nothing said after the wake word
 constexpr uint32_t THINK_TIMEOUT_MS = 30000;
+constexpr uint32_t STALL_TIMEOUT_MS = 30000;      // an answer under way but nothing heard from xAI and nothing to play
+// xAI sends a "ping" message every 10 s. Nothing at all for this long: the connection is dead even if TLS hasn't
+// noticed (e.g. after a failed decryption), and the device would otherwise wait in whatever state it was in.
+constexpr uint32_t SILENT_LINK_MS = 25000;
 constexpr uint32_t MAX_CONVERSATION_MS = 15 * 60 * 1000UL;
 constexpr uint32_t ERROR_SHOW_MS = 4000;
 
@@ -99,6 +103,48 @@ bool grow(void*& buf, size_t& cap, size_t need) {
     return true;
 }
 
+// Speech the speaker's queue (one minute) had no room for: xAI sends a long answer far faster than it plays, so
+// the rest waits here and is fed in as the queue drains. Only the grok task touches it.
+int16_t* backlog = nullptr;
+size_t backCap = 0, backOff = 0, backN = 0;  // in samples
+uint32_t lastEventMs = 0;  // the last message from xAI other than a ping
+uint32_t lastRxMs = 0;     // the last message of any kind
+
+size_t backlogLeft() { return backN - backOff; }
+
+void clearBacklog() { backOff = backN = 0; }
+
+void queueSpeech(const int16_t* s, size_t n) {
+    if (!backlogLeft()) {
+        clearBacklog();
+        const size_t took = audio::play(s, n);
+        s += took;
+        n -= took;
+        if (!n) return;
+    }
+    void* p = backlog;
+    size_t capBytes = backCap * 2;
+    if (!grow(p, capBytes, (backN + n) * 2)) {
+        Serial.printf("[grok] no memory for %u ms of speech, dropped\n", (unsigned)(n * 1000 / audio::RATE));
+        return;
+    }
+    backlog = (int16_t*)p;
+    backCap = capBytes / 2;
+    memcpy(backlog + backN, s, n * 2);
+    backN += n;
+}
+
+void feedBacklog() {
+    if (!backlogLeft()) return;
+    backOff += audio::play(backlog + backOff, backlogLeft());
+    if (!backlogLeft()) clearBacklog();
+}
+
+void stopSpeech() {
+    clearBacklog();
+    audio::stop();
+}
+
 void playBase64(const char* b64, size_t len) {
     if (!len) return;
     void* p = pcm;
@@ -120,7 +166,7 @@ void playBase64(const char* b64, size_t len) {
         divertN += n;
         return;
     }
-    audio::play((const int16_t*)pcm, out / 2);  // PCM16 little-endian, as the ESP32 is
+    queueSpeech((const int16_t*)pcm, out / 2);  // PCM16 little-endian, as the ESP32 is
 }
 
 // ArduinoJson's working memory in PSRAM: internal RAM can't hold xAI's larger messages.
@@ -151,6 +197,7 @@ bool handleAudioDelta(char* json, size_t len) {
     for (char* r = b; r < end && *r != '"'; r++) {  // drop JSON escapes ("\/"), which base64 never needs
         if (*r != '\\') *q++ = *r;
     }
+    lastEventMs = millis();
     if (dropAudio.load()) return true;
     if (st.load() == State::Thinking || st.load() == State::Listening) setState(State::Speaking);
     const size_t n = q - b;
@@ -189,6 +236,7 @@ DeserializationError handleMessage(char* json, size_t len) {
     const DeserializationError err = deserializeJson(doc, (const char*)json, len, DeserializationOption::NestingLimit(40));
     if (err) return err;
     const char* type = doc["type"] | "";
+    if (strcmp(type, "ping")) lastEventMs = millis();
     if (strstr(type, ".delta") == nullptr) Serial.printf("[grok] %6u %s\n", (unsigned)millis(), type);
     if (!strcmp(type, "response.output_audio.delta")) {
         if (dropAudio.load()) return DeserializationError::Ok;
@@ -198,12 +246,14 @@ DeserializationError handleMessage(char* json, size_t len) {
         audioBytes += n * 3 / 4;
         playBase64(d, n);
     } else if (!strcmp(type, "response.output_audio_transcript.done")) {
-        Serial.printf("[grok] said: %s\n", (const char*)(doc["transcript"] | ""));
+        const char* said = doc["transcript"] | "";
+        Serial.printf("[grok] said: %s\n", said);
+        if (cur.onTranscript && !divertOn) cur.onTranscript("Grok", said);
     } else if (!strcmp(type, "response.output_audio_transcript.delta")) {
         const char* d = doc["delta"] | "";
         xSemaphoreTake(lock, portMAX_DELAY);
         if (captionText.length() + strlen(d) < MAX_CAPTION) {
-            const uint32_t pos = audio::queuedPos();
+            const uint32_t pos = audio::queuedPos() + backlogLeft();
             if ((nMarks == 0 || marks[nMarks - 1].pos != pos) && nMarks < MAX_MARKS)
                 marks[nMarks++] = {(uint16_t)captionText.length(), pos};
             captionText += d;
@@ -218,7 +268,7 @@ DeserializationError handleMessage(char* json, size_t len) {
             Serial.println("[grok] barge-in: the server heard speech while Grok was talking");
             dropAudio = true;  // the server cancels the answer; what it already sent is not played
             responding = false;
-            audio::stop();
+            stopSpeech();
         }
         setState(State::Listening);
     } else if (!strcmp(type, "input_audio_buffer.speech_stopped")) {
@@ -290,6 +340,7 @@ DeserializationError handleMessage(char* json, size_t len) {
     } else if (!strcmp(type, "conversation.item.input_audio_transcription.completed")) {
         const char* said = doc["transcript"] | "";
         Serial.printf("[grok] you: %s\n", said);
+        if (cur.onTranscript) cur.onTranscript("User", said);
         if (isGoodbye(said)) {
             Serial.println("[grok] the user ended the conversation");
             if (cur.onGoodbye) cur.onGoodbye();
@@ -309,6 +360,7 @@ DeserializationError handleMessage(char* json, size_t len) {
 }
 
 void onMessage(char* msg, size_t len) {
+    lastRxMs = millis();
     const DeserializationError err = handleMessage(msg, len);
     if (err) Serial.printf("[grok] message not parsed (%s, %u bytes): %.60s\n", err.c_str(), (unsigned)len, msg);
 }
@@ -408,6 +460,10 @@ void sendPrompt(const String& text) {
 }
 
 void hangUp() {
+    free(backlog);  // a long answer's overflow can be megabytes of PSRAM: give it back
+    backlog = nullptr;
+    backCap = 0;
+    clearBacklog();
     wake::stopCapture();
     wake::setHearOverSpeaker(false);
     ws.close();
@@ -419,7 +475,7 @@ void finish(bool error) {
     divertArmed = false;
     if (divertOn.exchange(false) && divertDone) divertDone(divertN);
     if (error) {
-        audio::stop();
+        stopSpeech();
         if (cur.chimes) audio::chime(audio::Chime::Error);
         errorMs = millis();
         setState(State::Error);
@@ -427,6 +483,7 @@ void finish(bool error) {
         if (cur.chimes && !quietEnd) audio::chime(audio::Chime::Done);
         setState(State::Idle);
     }
+    if (cur.onEnd) cur.onEnd();
     Serial.printf("[grok] conversation over (%s)\n", error ? "error" : "ok");
     Serial.printf("[grok] mic sent %.1f s, level typical %u, loudest %u, %u%% of it above 300\n",
                   micStats.sent / (float)audio::RATE, micStats.chunks ? micStats.sumRms / micStats.chunks : 0,
@@ -436,12 +493,15 @@ void finish(bool error) {
 // Opens the connection (blocking, up to CONNECT_TIMEOUT_MS; the screen shows Connecting meanwhile).
 void connect() {
     cur = pending;
+    pending = Session();  // one copy of the instructions and tools is enough: internal RAM is short during TLS
     wsConnected = wsClosed = sessionReady = speakingUser = responseDone = heardAny = responding = false;
     toolOutputs = endAfter = continueThenEnd = quietEnd = false;
     divertArmed = divertOn = false;
     sayReq = false;
     micStats = {};
     haveOdd = false;
+    clearBacklog();
+    lastEventMs = lastRxMs = millis();
     xSemaphoreTake(lock, portMAX_DELAY);
     captionText = errText = "";
     nMarks = 0;
@@ -493,7 +553,7 @@ void run(void*) {
         if (s == State::Idle) continue;
 
         if (endReq.exchange(false)) {
-            audio::stop();
+            stopSpeech();
             finish(false);
             continue;
         }
@@ -501,7 +561,7 @@ void run(void*) {
             Serial.println("[grok] interrupted by a tap");
             responding = false;
             dropAudio = true;
-            audio::stop();
+            stopSpeech();
             static const char CANCEL[] = "{\"type\":\"response.cancel\"}";
             send(CANCEL, sizeof CANCEL - 1);
             setState(State::Listening);
@@ -531,12 +591,19 @@ void run(void*) {
         }
 
         pumpMic();
+        feedBacklog();
+        if (millis() - lastRxMs > SILENT_LINK_MS) {
+            Serial.printf("[grok] nothing from xAI for %u s: connection presumed dead\n", (unsigned)(SILENT_LINK_MS / 1000));
+            setError("Connection to Grok lost");
+            finish(true);
+            continue;
+        }
 
         const uint32_t inPhase = millis() - phaseMs;
         if (millis() - talkStartMs > MAX_CONVERSATION_MS) {
             finish(false);
         } else if ((s == State::Speaking || s == State::Thinking) && responseDone && !responding &&
-                   !audio::speaking()) {
+                   !audio::speaking() && !backlogLeft()) {
             if (endAfter) finish(false);  // Grok called end_conversation
             else setState(State::Listening);  // discussion mode: listen for a follow-up
         } else if (s == State::Listening && !speakingUser && !responding && sayReq.exchange(false)) {
@@ -549,6 +616,12 @@ void run(void*) {
             if (inPhase > limit && !(cur.keepOpen && cur.keepOpen())) finish(false);
         } else if (s == State::Thinking && inPhase > THINK_TIMEOUT_MS) {
             setError("Grok didn't answer");
+            finish(true);
+        } else if (s == State::Speaking && !responseDone && !audio::speaking() && !backlogLeft() &&
+                   millis() - lastEventMs > STALL_TIMEOUT_MS) {
+            // e.g. the rest of an answer after a tool's result never came: don't sit there for minutes
+            Serial.printf("[grok] answer stalled: nothing from xAI for %u s\n", (unsigned)(STALL_TIMEOUT_MS / 1000));
+            setError("Grok stopped answering");
             finish(true);
         }
     }

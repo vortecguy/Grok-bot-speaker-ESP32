@@ -14,6 +14,7 @@
 #include "Grok.h"
 #include "Home.h"
 #include "Intercom.h"
+#include "Memory.h"
 #include "Tuya.h"
 
 namespace assistant {
@@ -317,6 +318,7 @@ String functionsJson() {
 {"type":"function","name":"cancel_reminder","description":"Remove a reminder by a word from its text, or all with 'all'.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
 {"type":"function","name":"get_calendar","description":"Read the user's calendar (meetings and events) from the start of today.","parameters":{"type":"object","properties":{"days":{"type":"integer","description":"How many days, 1 (today) to 7"}}}},
 {"type":"function","name":"end_conversation","description":"End the conversation and stop listening. Call it when the user says stop, thank you, thanks, that's all, never mind, goodbye or otherwise signals they are done.","parameters":{"type":"object","properties":{}}})JSON";
+    f += ",\n" + memory::functionsJson();
     if (tuya::configured())
         f += R"JSON(,
 {"type":"function","name":"smart_home_devices","description":"List the user's Smart Life devices with their current state (status codes and values, e.g. switch_led=true, bright_value_v2=500).","parameters":{"type":"object","properties":{}}},
@@ -360,6 +362,7 @@ String instructions() {
              " Use drop_in for 'drop in on <name>' and make_announcement for 'announce': for those, say nothing "
              "yourself unless the tool tells you to.";
     }
+    s += memory::instructions();
     s += " When the user says stop, thank you, thanks, that's all, never mind or goodbye, call end_conversation: "
          "after thanks you may first say just \"You're welcome\", after stop say nothing.";
     return s;
@@ -370,6 +373,10 @@ String call(const String& name, const String& args, bool& end) {
     deserializeJson(a, args);  // a missing or broken argument object reads as empty
     Serial.printf("[assistant] %s %s\n", name.c_str(), args.c_str());
     String r;
+    if (memory::call(name, args, r)) {
+        Serial.printf("[assistant] -> %s\n", r.c_str());
+        return r;
+    }
     if (name == "set_timer") r = setTimer(a);
     else if (name == "list_timers") r = listTimers();
     else if (name == "cancel_timer") r = cancelTimer(a);
