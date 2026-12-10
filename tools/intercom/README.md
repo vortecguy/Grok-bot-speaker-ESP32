@@ -17,6 +17,11 @@ It asks for the house code (the one on the devices' settings pages), or reads `G
 | `announce 5` | record 5 s from the microphone and announce it |
 | `say Dinner is ready` | announce that sentence, spoken by macOS `say` |
 | `talk Hello` | during a call, send that sentence as if you said it |
+| `contend 30` | claim every "Hey Grok" a device claims, as if this computer heard it at 30 dB over the noise; `contend off` stops |
+
+Each "Hey Grok" a device hears is listed with its strength (the voice over that device's background noise). To
+test choosing one unit with a single device: watch what a plain "Hey Grok" scores, then `contend` with a higher
+number (the device should stay quiet and its log say the Mac heard it better) and with a lower one (it answers).
 
 Drop-ins from the devices are answered at once. Announcements are played and saved as WAV files.
 

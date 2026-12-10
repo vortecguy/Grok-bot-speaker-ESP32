@@ -13,6 +13,8 @@ The house code is asked for (or read from GROKBOT_HOUSE_CODE); it is never passe
     announce <seconds>       record an announcement from the microphone and send it to every device
     say <text>               send <text> (spoken by macOS 'say') as an announcement
     talk <text>              during a call, send <text> spoken by 'say' as if you said it
+    contend <dB> | off       claim every "Hey Grok" a device claims, at this voice strength (dB over the noise):
+                             above the device's, it stays quiet; below, it answers. Tests choosing one unit
     quit
 
 With --no-audio nothing is played or recorded: incoming call audio and announcements are saved as WAV files in
@@ -38,7 +40,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 PORT = 47820
 RATE = 16000
 FRAME = 320
-HELLO, CALL, ACCEPT, BUSY, AUDIO, HANGUP, PING, ANNOUNCE = range(1, 9)
+HELLO, CALL, ACCEPT, BUSY, AUDIO, HANGUP, PING, ANNOUNCE, WAKE = range(1, 10)
+WON, PRIORITY = 1, 2
 REASONS = {1: "is busy", 2: "has its microphone off", 3: "doesn't allow drop-in"}
 
 
@@ -53,6 +56,8 @@ class Peer:
         self.lock = threading.Lock()
         self.peers = {}  # id -> dict(name, addr, seen, boot, counter)
         self.call = None  # dict(id, peer, addr, state, since, last_rx, seq, rx_seq)
+        self.contend = None  # dB to claim each "Hey Grok" with, or None
+        self.claims_seen = set()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -96,6 +101,31 @@ class Peer:
 
     def broadcast_hello(self, want_reply):
         self.hello(("255.255.255.255", PORT), want_reply)
+
+    def broadcast(self, typ, pt):
+        self.send(("255.255.255.255", PORT), typ, pt)
+
+    # ---- "Hey Grok" claims ----
+    def contend_claim(self, sender, their_snr, their_conf, their_flags, their_age):
+        mine = int(round(self.contend * 10))
+        claim = random.getrandbits(32)
+        heard = time.time() - their_age / 1000  # as if we heard it at the same moment
+        def send(flags):
+            age = min(65535, int((time.time() - heard) * 1000))
+            self.broadcast(WAKE, struct.pack("<IBhBH", claim, flags, mine, 200, age))
+        for _ in range(3):
+            send(0)
+            time.sleep(0.08)
+        # The same order as the firmware: priority, voice strength, detector score, then the lower id.
+        theirs = (bool(their_flags & PRIORITY), their_snr, their_conf, -sender)
+        ours = (False, mine, 200, -self.my_id)
+        if ours > theirs:
+            print(f"[we claimed {self.contend:.1f} dB and win: the device should stay quiet]", flush=True)
+            for _ in range(2):
+                send(WON)
+                time.sleep(0.08)
+        else:
+            print(f"[we claimed {self.contend:.1f} dB and lose: the device should answer]", flush=True)
 
     # ---- receiving ----
     def rx_loop(self):
@@ -154,6 +184,18 @@ class Peer:
                     self.rx_audio.append(pt[8:])
                 else:
                     self.play_q.put(pt[8:])
+            elif typ == WAKE and len(pt) >= 10:
+                claim, flags, snr, conf, age = struct.unpack("<IBhBH", pt[:10])
+                if claim not in self.claims_seen:
+                    self.claims_seen.add(claim)
+                    what = "priority (timer ringing)" if flags & PRIORITY else f"score {conf}"
+                    print(f"\n[{p['name'] or 'a Grok Bot'} heard \"Hey Grok\": {snr / 10:.1f} dB, {what}]", flush=True)
+                    if self.contend is not None and not flags & WON:
+                        threading.Thread(target=self.contend_claim, args=(sender, snr, conf, flags, age),
+                                         daemon=True).start()
+                if flags & WON and (claim, WON) not in self.claims_seen:
+                    self.claims_seen.add((claim, WON))
+                    print(f"[{p['name'] or 'a Grok Bot'} answers it]", flush=True)
             elif typ == HANGUP and from_call:
                 print(f"\n[{p['name']} hung up]", flush=True)
                 self.end_call(tell=False)
@@ -362,7 +404,7 @@ def main():
     for target in (peer.rx_loop, peer.tick_loop, peer.tcp_server):
         threading.Thread(target=target, daemon=True).start()
     print(f"'{args.name}' on port {PORT}. Commands: list, call <name>, hangup, announce <s>, say <text>, "
-          "talk <text>, quit")
+          "talk <text>, contend <dB>|off, quit")
     for line in sys.stdin:
         cmd, _, rest = line.strip().partition(" ")
         if cmd == "list":
@@ -382,11 +424,15 @@ def main():
             peer.announce(tts(rest), tts(f"Announcement from {args.name}."))
         elif cmd == "talk":
             peer.talk(rest)
+        elif cmd == "contend":
+            peer.contend = None if rest in ("", "off") else float(rest)
+            print("[not contending]" if peer.contend is None else f"[claiming each \"Hey Grok\" at {peer.contend} dB]")
         elif cmd in ("quit", "exit"):
             peer.end_call()
             break
         elif cmd:
-            print("commands: list, call <name>, hangup, announce <seconds>, say <text>, talk <text>, quit")
+            print("commands: list, call <name>, hangup, announce <seconds>, say <text>, talk <text>, contend <dB>|off, "
+                  "quit")
 
 
 if __name__ == "__main__":

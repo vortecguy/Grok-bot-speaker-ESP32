@@ -13,6 +13,11 @@ bool enabled();
 void setDetect(bool on);     // the "Hey Grok" setting: run the detector while idle
 bool heard();                // true once per detection
 uint32_t lastHeardMs();      // millis() of the last detection, 0 = never
+// How clearly the last detection was heard, for choosing between devices that heard the same "Hey Grok": the
+// voice over this device's own background noise in tenths of a dB (independent of the microphone's gain), and
+// the detector's average score (0-255).
+int16_t heardSnr();
+uint8_t heardConfidence();
 uint8_t level();             // microphone loudness 0-255, for the animation
 // Diagnostics since the last call: each TDM slot's loudest 10 ms RMS, then the echo-cancelled microphone's and
 // the echo-suppressed one's, and the echo canceller's slowest frame in microseconds.

@@ -6,6 +6,8 @@
 //   CALL     call id (4), unix time (4)          ACCEPT, HANGUP, PING   call id (4)
 //   BUSY     call id (4), reason (1: in use, 2: microphone off, 3: drop-in not allowed)
 //   AUDIO    call id (4), sequence (4), 16 kHz 16-bit mono PCM (20 ms)
+//   WAKE     claim id (4), flags (1: bit 0 won, bit 1 priority), voice over noise (2, int16, tenths of a dB),
+//            detector score (1), ms since the wake word was heard (2). Units without it ignore the type.
 //   ANNOUNCE (TCP, after a 4-byte length) name length (1), name, unix time (4), intro samples (4),
 //            recording samples (4), intro PCM, recording PCM; answered with one byte 'K'
 #include "Intercom.h"
@@ -27,7 +29,7 @@
 namespace intercom {
 namespace {
 
-enum Type : uint8_t { HELLO = 1, CALL, ACCEPT, BUSY, AUDIO, HANGUP, PING, ANNOUNCE };
+enum Type : uint8_t { HELLO = 1, CALL, ACCEPT, BUSY, AUDIO, HANGUP, PING, ANNOUNCE, WAKE };
 enum Reason : uint8_t { IN_USE = 1, MUTED, NO_DROP_IN };
 
 constexpr size_t HDR = 4, NONCE = 12, TAG = 16, OVERHEAD = HDR + NONCE + TAG;
@@ -46,6 +48,12 @@ constexpr size_t INTRO_MAX = audio::RATE * 20;          // with a message Grok s
 constexpr size_t PCM_MAX = REC_MAX + audio::RATE * 6;
 constexpr size_t BLOB_MAX = 64 + PCM_MAX * 2 + OVERHEAD;
 constexpr size_t MAX_INCOMING = 3;
+// Several units hearing one "Hey Grok": each sends its claim a few times (broadcasts get lost), the best waits out
+// WAKE_DECIDE_MS for the others, and claims heard within WAKE_MATCH_MS of each other are the same "Hey Grok".
+constexpr uint32_t WAKE_DECIDE_MS = 300, WAKE_RESEND_MS = 80, WAKE_MATCH_MS = 1500, WAKE_KEEP_MS = 3000;
+constexpr uint32_t WAKE_STUCK_MS = 1500;  // the task busy elsewhere (an announcement arriving): answer anyway
+constexpr int WAKE_SENDS = 3;
+enum WakeFlag : uint8_t { WON = 1, PRIORITY = 2 };
 
 struct Peer {
     uint32_t id = 0;
@@ -111,6 +119,28 @@ std::atomic<size_t> introN{0};
 std::atomic<bool> introOk{false};
 std::atomic<bool> recVoice{true};  // this announcement records the user's voice
 std::vector<Incoming> incoming;  // under lock
+
+// Wake claims.
+struct WakeClaim {
+    uint32_t sender = 0;
+    uint32_t heardMs = 0;  // our millis() when that unit heard the wake word
+    int16_t snr = 0;
+    uint8_t conf = 0, flags = 0;
+    String name;
+};
+struct {
+    bool req = false;  // set by claimWake(), under lock
+    uint32_t heardMs = 0;
+    int16_t snr = 0;
+    uint8_t conf = 0;
+    bool priority = false;
+} wakeReq;
+std::atomic<Claim> wakeSt{Claim::None};
+std::atomic<uint32_t> wakeSinceMs{0};  // when the pending claim was made
+std::vector<WakeClaim> claims;         // others', task only
+WakeClaim mine;
+uint32_t mineId = 0, mineStartMs = 0, mineLastSendMs = 0;
+int mineSends = 0, wonSends = 0;
 bool playing = false;            // loop task
 uint32_t playEndPos = 0;
 String playingFrom;  // under lock
@@ -507,6 +537,119 @@ void handle(const IPAddress& ip, uint16_t port, uint8_t type, const uint8_t* p, 
             break;
         case PING:
             break;
+        case WAKE: {
+            if (n < 10) return;
+            WakeClaim c;
+            c.sender = sender;
+            memcpy(&c.snr, p + 5, 2);
+            c.conf = p[7];
+            c.flags = p[4];
+            uint16_t age;
+            memcpy(&age, p + 8, 2);
+            c.heardMs = millis() - age;
+            c.name = senderName;
+            for (WakeClaim& o : claims)
+                if (o.sender == c.sender && (uint32_t)abs((int32_t)(o.heardMs - c.heardMs)) < WAKE_MATCH_MS) {
+                    o = c;  // a resend, or the same unit now saying it won
+                    return;
+                }
+            claims.push_back(c);
+            break;
+        }
+    }
+}
+
+// ---- Wake claims ------------------------------------------------------------------------------------------------
+
+// Whether claim a beats claim b (with b's sender id): priority, then the voice's strength, then the detector's
+// score, then the lower id, so the units always agree on one winner.
+bool beats(const WakeClaim& a, const WakeClaim& b) {
+    if ((a.flags & PRIORITY) != (b.flags & PRIORITY)) return a.flags & PRIORITY;
+    if (a.snr != b.snr) return a.snr > b.snr;
+    if (a.conf != b.conf) return a.conf > b.conf;
+    return a.sender < b.sender;
+}
+
+void sendWake(uint8_t flags) {
+    uint8_t b[10];
+    memcpy(b, &mineId, 4);
+    b[4] = flags;
+    memcpy(b + 5, &mine.snr, 2);
+    b[7] = mine.conf;
+    const uint32_t a = millis() - mine.heardMs;
+    const uint16_t age = a > 65535 ? 65535 : (uint16_t)a;
+    memcpy(b + 8, &age, 2);
+    sendTo(WiFi.broadcastIP(), PORT, WAKE, b, sizeof b);
+}
+
+bool peersOnline() {
+    Lock l;
+    for (const Peer& p : peers)
+        if (millis() - p.seenMs < PEER_TTL_MS) return true;
+    return false;
+}
+
+void wakeTick() {
+    const uint32_t now = millis();
+    claims.erase(std::remove_if(claims.begin(), claims.end(),
+                                [&](const WakeClaim& c) { return now - c.heardMs > WAKE_KEEP_MS; }),
+                 claims.end());
+    bool start = false;
+    {
+        Lock l;
+        if (wakeReq.req) {
+            wakeReq.req = false;
+            start = true;
+            mine = WakeClaim();
+            mine.sender = myId;
+            mine.heardMs = wakeReq.heardMs;
+            mine.snr = wakeReq.snr;
+            mine.conf = wakeReq.conf;
+            mine.flags = wakeReq.priority ? PRIORITY : 0;
+        }
+    }
+    if (start) {
+        mineId = esp_random();
+        mineStartMs = now;
+        mineSends = wonSends = 0;
+        mineLastSendMs = 0;
+        if (!peersOnline()) {  // nobody to agree with
+            wakeSt = Claim::Won;
+            return;
+        }
+    }
+    if (wakeSt == Claim::Pending) {
+        if (mineSends < WAKE_SENDS && (!mineSends || now - mineLastSendMs >= WAKE_RESEND_MS)) {
+            sendWake(mine.flags);
+            mineSends++;
+            mineLastSendMs = now;
+        }
+        const WakeClaim* best = nullptr;
+        bool decided = false;  // another unit already answers this "Hey Grok"
+        for (const WakeClaim& c : claims) {
+            if ((uint32_t)abs((int32_t)(c.heardMs - mine.heardMs)) >= WAKE_MATCH_MS) continue;
+            if ((c.flags & WON) && !(mine.flags & PRIORITY)) decided = true;
+            if (beats(c, mine) && (!best || beats(c, *best))) best = &c;
+        }
+        if (decided || (best && now - mineStartMs >= WAKE_DECIDE_MS)) {
+            if (!best) {
+                for (const WakeClaim& c : claims)
+                    if (c.flags & WON) best = &c;
+            }
+            Serial.printf("[intercom] %s heard \"Hey Grok\" better (%.1f dB against our %.1f): it answers\n",
+                          best && best->name.length() ? best->name.c_str() : "another Grok Bot",
+                          best ? best->snr / 10.f : 0.f, mine.snr / 10.f);
+            wakeSt = Claim::Lost;
+        } else if (now - mineStartMs >= WAKE_DECIDE_MS) {
+            wakeSt = Claim::Won;
+            Serial.printf("[intercom] we heard \"Hey Grok\" best (%.1f dB): answering\n", mine.snr / 10.f);
+        }
+    }
+    // Tell the others we answer, so a unit that heard it late doesn't answer too.
+    if (wakeSt == Claim::Won && mineSends && wonSends < 2 && (!wonSends || now - mineLastSendMs >= WAKE_RESEND_MS)) {
+        sendWake(mine.flags | WON);
+        wonSends++;
+        mineLastSendMs = now;
     }
 }
 
@@ -762,6 +905,7 @@ void run(void*) {
         if (callSt != Call::Live) receiveAnnouncement();
         callTick();
         recTick();
+        wakeTick();
     }
 }
 
@@ -876,6 +1020,25 @@ String peer() {
 }
 
 bool hearingPeer() { return callSt == Call::Live && audio::speaking(); }
+
+void claimWake(int16_t snr, uint8_t confidence, uint32_t heardMs, bool priority) {
+    {
+        Lock l;
+        wakeReq.req = keyed && netUp;  // otherwise there is nobody to ask
+        wakeReq.heardMs = heardMs;
+        wakeReq.snr = snr;
+        wakeReq.conf = confidence;
+        wakeReq.priority = priority;
+        // Set before the task can pick the claim up, so its answer can't be overwritten.
+        wakeSinceMs = millis();
+        wakeSt = keyed && netUp ? Claim::Pending : Claim::Won;
+    }
+}
+
+Claim wakeClaim() {
+    if (wakeSt == Claim::Pending && millis() - wakeSinceMs > WAKE_STUCK_MS) wakeSt = Claim::Won;
+    return wakeSt;
+}
 
 void announce(bool recordVoice) {
     if (recSt != Rec::None) return;

@@ -38,6 +38,14 @@ Call call();
 String peer();       // who the call is with
 bool hearingPeer();  // the other side's voice is playing
 
+// "Hey Grok" heard by several units at once: the one that heard it best answers, the others stay quiet. Call
+// claimWake() when the wake word is heard (with wake::heardSnr() and so on; priority: a timer is ringing here, so this
+// unit handles it whatever the others heard). wakeClaim() is Pending for about 0.3 s while the units compare, then
+// Won or Lost until the next claim. With no other unit online, or no house code, it is Won at once.
+enum class Claim : uint8_t { None, Pending, Won, Lost };
+void claimWake(int16_t snr, uint8_t confidence, uint32_t heardMs, bool priority);
+Claim wakeClaim();
+
 // Announcements. Once the device is idle, announce() records the user's voice and sends it after the intro; with
 // recordVoice false the intro alone is sent (Grok has said the whole message).
 enum class Rec : uint8_t { None, Pending, Waiting, Recording, Sending };

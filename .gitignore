@@ -8,3 +8,4 @@ secrets.h
 .vscode/
 CLAUDE.md
 BRIEF.md
+__pycache__/

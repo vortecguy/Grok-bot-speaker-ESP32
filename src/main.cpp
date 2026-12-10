@@ -679,9 +679,20 @@ void loop() {
         const String n = intercom::takeNotice();
         if (n.length()) showNotice(n);
     }
+    // "Hey Grok": if other units heard it too, the one that heard it best answers (about 0.3 s to agree).
+    static bool wakeWaiting = false;
     if (wake::heard() && !intercomBusy()) {
-        if (assistant::ringing()) assistant::dismiss();  // "Hey Grok" stops the alarm
-        else if (ready() && !grok::active()) talk();
+        const bool ringing = assistant::ringing();
+        intercom::claimWake(wake::heardSnr(), wake::heardConfidence(), wake::lastHeardMs(), ringing);
+        if (ringing) assistant::dismiss();  // "Hey Grok" stops the alarm, and the others leave it to us
+        else wakeWaiting = true;
+    }
+    if (wakeWaiting) {
+        const intercom::Claim c = intercom::wakeClaim();
+        if (c != intercom::Claim::Pending) {
+            wakeWaiting = false;
+            if (c == intercom::Claim::Won && ready() && !grok::active() && !intercomBusy()) talk();
+        }
     }
     // A reminder or meeting that is due: Grok says it, or the alarm rings if it can't.
     String prompt, shown;
