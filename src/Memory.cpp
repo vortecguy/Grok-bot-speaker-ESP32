@@ -86,6 +86,16 @@ String lower(String s) {
 
 }  // namespace
 
+Files::Files() {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    ok = mounted && LittleFS.begin(false);
+}
+
+Files::~Files() {
+    if (ok) LittleFS.end();
+    xSemaphoreGive(lock);
+}
+
 void begin() {
     lock = xSemaphoreCreateMutex();
     mounted = LittleFS.begin(true);  // formats the empty partition on first use

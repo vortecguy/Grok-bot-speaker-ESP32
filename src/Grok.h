@@ -19,6 +19,17 @@ enum class State : uint8_t {
     Error,       // shown briefly, then Idle
 };
 
+// Why a conversation failed, for the spoken message (see Notices.h).
+enum class Fault : uint8_t {
+    None,
+    CantReach,     // no connection to xAI at all
+    BadKey,        // xAI refused the API key
+    TooBusy,       // xAI: too many requests
+    ServiceError,  // xAI answered with some other error
+    NoAnswer,      // connected, but xAI stopped answering
+    Dropped,       // the connection was lost
+};
+
 struct Session {
     String apiKey;
     String voice;
@@ -38,10 +49,17 @@ struct Session {
     void (*onTranscript)(const char* who, const char* text) = nullptr;
     void (*onEnd)() = nullptr;
     String prompt;     // if set, Grok is asked to say this at once (an announcement) instead of waiting for speech
+    // Recording: Grok is asked to say each line in turn, and the audio of each goes to onClip instead of the
+    // speaker. No microphone, no chimes, nothing shown: while it runs, state() is Idle and active() false, and
+    // start() ends it to begin a real conversation. Fails silently.
+    const char* const* lines = nullptr;
+    uint8_t nLines = 0;
+    void (*onClip)(uint8_t line, const int16_t* pcm, size_t samples) = nullptr;  // on the grok task
 };
 
 void begin();                    // starts the client task
-bool start(const Session& s);    // from the loop task; false if a conversation is already running
+bool start(const Session& s);    // from the loop task; false if a conversation is already running (a recording
+                                 // session is ended instead and the new one starts after it)
 void interrupt();                // stop Grok talking and listen again
 void say(const String& prompt);  // in the open conversation, ask Grok to say something (sent once it listens)
 void end();                      // hang up
@@ -53,6 +71,8 @@ State state();
 bool active();                   // Connecting, Listening, Thinking or Speaking
 bool userSpeaking();             // the server hears the user right now
 String errorText();
+Fault takeFault();               // why the last conversation failed, once; None if it didn't
+bool recording();                // a recording session is running
 String caption();                // the current answer's text, up to what the speaker has played so far
 uint32_t captionVersion();       // changes whenever the answer's text does
 

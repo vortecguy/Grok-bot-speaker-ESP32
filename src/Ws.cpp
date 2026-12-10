@@ -16,6 +16,9 @@ bool Ws::connect(const char* host, const char* path, const String& headers, cons
     tls_ = new WiFiClientSecure();
     tls_->setCACert(caCerts);
     tls_->setHandshakeTimeout(timeoutMs / 1000 + 1);
+    // A write waits at most this long for room to send (the library's default is 30 s): on a stalled link the
+    // caller then sees the failure instead of the device sitting there.
+    tls_->setTimeout(5);
     if (!tls_->connect(host, 443)) {
         err = "TLS connection failed";
         close();
@@ -207,6 +210,9 @@ bool Ws::sendFrame(uint8_t op, const uint8_t* data, size_t n) {
         if (k > sizeof buf - h) k = sizeof buf - h;
         for (size_t i = 0; i < k; i++) buf[h + i] = data[done + i] ^ m[(done + i) & 3];
         if (tls_->write(buf, h + k) != h + k) {
+            char why[100] = "";
+            tls_->lastError(why, sizeof why);
+            Serial.printf("[ws] send failed after %u of %u bytes: %s\n", (unsigned)done, (unsigned)n, why);
             closed_ = true;
             return false;
         }

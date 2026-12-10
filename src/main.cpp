@@ -32,6 +32,7 @@
 #include "Button.h"
 #include "Light.h"
 #include "Memory.h"
+#include "Notices.h"
 #include "RootCAs.h"
 #include "Tuya.h"
 #include "Wake.h"
@@ -339,8 +340,11 @@ String instructions() {
     return s;
 }
 
-// A short message the screen used to show. Logged for now; to be spoken (clips or tones) in step 4 of BRIEF.md.
-void showNotice(const String& s) { Serial.printf("[notice] %s\n", s.c_str()); }
+// A short message the screen used to show (from the intercom): logged, and spoken where there is a clip for it.
+void showNotice(const String& s) {
+    Serial.printf("[notice] %s\n", s.c_str());
+    if (s == "The microphone is off") notices::say(notices::Id::MicOff);
+}
 
 bool canTalk() {
     return !config.muted && config.hasKey() && keyState != KeyState::Rejected && WiFi.status() == WL_CONNECTED &&
@@ -349,9 +353,10 @@ bool canTalk() {
 
 // Starts a conversation; with a prompt, Grok speaks first (a reminder or meeting announcement).
 void talk(const String& prompt = String()) {
-    if (config.muted) return showNotice("The microphone is off. Double-tap the button to turn it on");
-    if (!config.hasKey() || keyState == KeyState::Rejected) return showNotice("Sign in first");
-    if (WiFi.status() != WL_CONNECTED) return showNotice("No internet connection");
+    if (config.muted) return notices::say(notices::Id::MicOff);
+    if (!config.hasKey()) return notices::say(notices::Id::SignIn);
+    if (keyState == KeyState::Rejected) return notices::say(notices::Id::BadKey);
+    if (WiFi.status() != WL_CONNECTED) return notices::say(notices::Id::NoWifi);
     if (intercomBusy()) return;
     grok::Session s;
     s.prompt = prompt;
@@ -431,13 +436,21 @@ void toggleMute() {
     Serial.printf("[mic] %s\n", config.muted ? "muted" : "on");
 }
 
+// A tap that can't start a conversation says why.
+void sayWhyNotReady() {
+    if (wm.getConfigPortalActive() && portalByUser) return;  // being set up: the light shows it
+    if (!online || WiFi.status() != WL_CONNECTED) return notices::say(notices::Id::NoWifi);
+    if (!config.hasKey()) return notices::say(notices::Id::SignIn);
+    if (keyState == KeyState::Rejected) notices::say(notices::Id::BadKey);
+}
+
 void onTap() {
     if (assistant::ringing()) return assistant::dismiss();  // stops the alarm
     // During a drop-in a tap hangs up; while recording an announcement it sends it.
     if (intercom::call() != intercom::Call::None) return intercom::hangUp();
     const intercom::Rec r = intercom::recording();
     if (r == intercom::Rec::Waiting || r == intercom::Rec::Recording) return intercom::stopRecording();
-    if (!ready()) return;
+    if (!ready()) return sayWhyNotReady();
     if (!grok::active()) assistant::dismiss();  // clears a leftover alert
     if (grok::state() == grok::State::Speaking) grok::interrupt();
     else if (!grok::active()) talk();
@@ -591,7 +604,7 @@ void loop() {
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
     // "x" hangs up. "m" logs the microphone level for 5 s (0-255); "c" plays a chime; "v"/"V" turn the volume up/down as the keys do; "r" logs the expander and codec registers;
-// "u" mutes or unmutes the microphone, as a double tap does.
+// "u" mutes or unmutes the microphone, as a double tap does. "n<number>" speaks that notice (see notices::Id).
     while (Serial.available()) {
         const int c = Serial.read();
         if (c == 't' && ready() && !grok::active()) talk();
@@ -611,6 +624,7 @@ void loop() {
         if (c == 'm') micLogUntil = millis() + 5000;
         if (c == 'u' && ready()) toggleMute();
         if (c == 'c') audio::chime(audio::Chime::Attention);
+        if (c == 'n') notices::say((notices::Id)Serial.parseInt());
         if (c == 'v') changeVolume(+1);
         if (c == 'V') changeVolume(-1);
         if (c == 'r') {
@@ -655,6 +669,10 @@ void loop() {
         }
 
     handleButton();
+    notices::sayFault(grok::takeFault());  // a conversation failed: say why
+    // The spoken notices are recorded in Grok's voice while nothing else is going on.
+    notices::loop(ready() && !grok::active() && !intercomBusy() && !assistant::ringing() && !audio::playing(),
+                  config.apiKey, config.voice);
     assistant::loop();
     intercom::loop(ready() && !grok::active(), !config.muted);
     {

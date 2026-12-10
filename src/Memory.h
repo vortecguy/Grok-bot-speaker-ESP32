@@ -25,4 +25,12 @@ void conversationEnded();
 
 void eraseAll();  // notes and the last conversation (from the settings page)
 
+// The file system for other modules (the spoken notices' clips): mounted, and memory's lock held, while one of these
+// lives. Don't call the functions above meanwhile.
+struct Files {
+    Files();
+    ~Files();
+    bool ok;  // mounted
+};
+
 }  // namespace memory

@@ -55,6 +55,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
 | Location | "Your town" on the settings page (e.g. Dallas, Texas) is given to Grok in every conversation, for weather and local questions. |
 | Memory | Each conversation with xAI starts from nothing, so the device keeps what should carry over (`src/Memory.*`, LittleFS on the `spiffs` partition). **Facts:** "remember that my dog is called Biscuit", or anything lasting you mention; Grok saves a short note with its `remember` tool and is given the notes at the start of every conversation (up to 40). "What do you remember about me?", "forget that". **The last conversation:** its transcript is kept, and read by Grok only when you ask to continue it ("let's continue our last conversation"). "Erase what Grok remembers" on the settings page deletes both. |
+| Spoken errors | When something fails, the speaker says why: "I can't reach xAI. Check the internet connection.", "xAI isn't responding. Try again in a minute.", "The connection to xAI dropped.", "xAI didn't accept the API key", too many requests, not connected to WiFi, not signed in, microphone off. These have to play when xAI can't be reached, so the device records them in Grok's own voice ahead of time: shortly after it comes online it asks Grok to say each one, without sound or light, and keeps the audio in flash. It records them again when you change the voice. Until then, the error tone plays. |
 | Network name | Each unit answers to `grokbot-<name>.local`, the device name made DNS-safe (Kitchen: `grokbot-kitchen.local`), or `grokbot-<the hotspot's six characters>.local` before it has a name; the router's device list shows the same. It also takes `grokbot.local` when no other device answers to it, so a home with one unit keeps the short address. Grok tells you the address when asked how to change its settings. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 
@@ -82,6 +83,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Config.*` | Settings in NVS |
 | `src/Assistant.*` | Grok's function tools (timers, reminders, calendar, Home Assistant, end conversation), the alarm, announcements |
 | `src/Memory.*` | Saved facts and the last conversation's transcript (LittleFS), and the remember / forget / recall tools |
+| `src/Notices.*` | Spoken reasons for failures, recorded once in Grok's voice and kept in LittleFS |
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |

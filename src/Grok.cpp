@@ -4,6 +4,7 @@
 #include "Grok.h"
 
 #include <ArduinoJson.h>
+#include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/base64.h>
 
@@ -49,6 +50,13 @@ int16_t* divertBuf = nullptr;
 size_t divertMax = 0, divertN = 0;
 void (*divertDone)(size_t) = nullptr;
 std::atomic<bool> sayReq{false};
+// Recording (Session::lines): the line being said, and where its audio goes.
+std::atomic<bool> recordingNow{false};
+uint8_t lineAt = 0;
+int16_t* clipBuf = nullptr;
+constexpr size_t CLIP_MAX = audio::RATE * 12;
+Fault why = Fault::None;               // this conversation's, set with the error text
+std::atomic<Fault> lastFault{Fault::None};  // published when a conversation fails
 String sayText;            // under lock
 uint32_t audioBytes = 0;              // received in the current response, for the log
 std::atomic<uint32_t> capVersion{0};
@@ -85,7 +93,8 @@ void setState(State s) {
     }
 }
 
-void setError(const String& e) {
+void setError(const String& e, Fault f = Fault::None) {
+    if (f != Fault::None) why = f;
     xSemaphoreTake(lock, portMAX_DELAY);
     errText = e;
     xSemaphoreGive(lock);
@@ -352,7 +361,7 @@ DeserializationError handleMessage(char* json, size_t len) {
         const char* m = doc["error"]["message"] | (doc["message"] | "Grok reported an error");
         Serial.printf("[grok] server error: %s\n", m);
         if (!sessionReady) {  // the set-up was refused: nothing will work
-            setError(m);
+            setError(m, Fault::ServiceError);
             wsClosed = true;
         }
     }
@@ -392,6 +401,7 @@ void sendSessionUpdate() {
     else if (cur.functions.length()) Serial.println("[grok] the function definitions aren't valid JSON");
     String out;
     serializeJson(d, out);
+    Serial.printf("[grok] session.update, %u bytes\n", (unsigned)out.length());
     send(out.c_str(), out.length());
 }
 
@@ -459,6 +469,27 @@ void sendPrompt(const String& text) {
     setState(State::Thinking);
 }
 
+void finish(bool error);
+
+// Recording: asks Grok to say line lineAt, its audio captured into clipBuf and handed to onClip.
+void clipDone(size_t n) {
+    if (cur.onClip && clipBuf) cur.onClip(lineAt, clipBuf, n);
+}
+
+void sendLine() {
+    if (!clipBuf) clipBuf = (int16_t*)ps_malloc(CLIP_MAX * 2);
+    if (!clipBuf) {
+        setError("No memory to record");
+        finish(true);
+        return;
+    }
+    divertBuf = clipBuf;
+    divertMax = CLIP_MAX;
+    divertDone = clipDone;
+    divertArmed = true;
+    sendPrompt(cur.lines[lineAt]);
+}
+
 void hangUp() {
     free(backlog);  // a long answer's overflow can be megabytes of PSRAM: give it back
     backlog = nullptr;
@@ -473,11 +504,21 @@ void hangUp() {
 void finish(bool error) {
     hangUp();
     divertArmed = false;
-    if (divertOn.exchange(false) && divertDone) divertDone(divertN);
+    // A line cut off mid-way isn't kept
+    if (divertOn.exchange(false) && divertDone && !recordingNow) divertDone(divertN);
+    free(clipBuf);
+    clipBuf = nullptr;
+    if (recordingNow) {
+        setState(State::Idle);  // nothing of it was played
+        recordingNow = false;
+        Serial.printf("[grok] recording over (%s), %u of %u lines\n", error ? "failed" : "ok", lineAt, cur.nLines);
+        return;
+    }
     if (error) {
         stopSpeech();
         if (cur.chimes) audio::chime(audio::Chime::Error);
         errorMs = millis();
+        lastFault = why == Fault::None ? Fault::Dropped : why;
         setState(State::Error);
     } else {
         if (cur.chimes && !quietEnd) audio::chime(audio::Chime::Done);
@@ -498,6 +539,8 @@ void connect() {
     toolOutputs = endAfter = continueThenEnd = quietEnd = false;
     divertArmed = divertOn = false;
     sayReq = false;
+    why = Fault::None;
+    lineAt = 0;
     micStats = {};
     haveOdd = false;
     clearBacklog();
@@ -517,14 +560,14 @@ void connect() {
         Serial.printf("[grok] connection failed: %s (internal RAM free %u, largest block %u)\n", err.c_str(),
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-        if (status == 401 || status == 403) setError("xAI didn't accept the API key");
-        else if (status == 429) setError("xAI says: too many requests. Try again shortly");
-        else if (status) setError("Grok answered with an error (HTTP " + String(status) + ")");
-        else setError("Couldn't reach Grok");
+        if (status == 401 || status == 403) setError("xAI didn't accept the API key", Fault::BadKey);
+        else if (status == 429) setError("xAI says: too many requests. Try again shortly", Fault::TooBusy);
+        else if (status) setError("Grok answered with an error (HTTP " + String(status) + ")", Fault::ServiceError);
+        else setError("Couldn't reach Grok", Fault::CantReach);
         finish(true);
         return;
     }
-    Serial.printf("[grok] connected in %u ms (internal RAM free %u, largest block %u)\n", (unsigned)(millis() - talkStartMs),
+    Serial.printf("[grok] connected in %u ms, WiFi %d dBm (internal RAM free %u, largest block %u)\n", (unsigned)(millis() - talkStartMs), (int)WiFi.RSSI(),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     wsConnected = true;
@@ -535,13 +578,22 @@ void run(void*) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(10));
         if (ws.open() && !ws.poll(onMessage)) wsClosed = true;
+        if (wsConnected && !ws.open()) wsClosed = true;  // a send failed
         const State s = st.load();
 
+        if (startReq && recordingNow && !pending.lines) {  // a real conversation wanted: the recording gives way
+            Serial.println("[grok] recording stopped for a conversation");
+            finish(false);
+            continue;
+        }
         if (startReq.exchange(false) && (s == State::Idle || s == State::Error)) {
-            wake::startCapture();
-            wake::setHearOverSpeaker(pending.bargeIn);
+            recordingNow = pending.lines && pending.nLines;
+            if (!recordingNow) {
+                wake::startCapture();
+                wake::setHearOverSpeaker(pending.bargeIn);
+            }
             dropAudio = false;
-            if (pending.chimes && pending.prompt.isEmpty()) audio::chime(audio::Chime::Listen);
+            if (pending.chimes && pending.prompt.isEmpty() && !recordingNow) audio::chime(audio::Chime::Listen);
             setupSent = false;
             connect();
             continue;
@@ -567,7 +619,7 @@ void run(void*) {
             setState(State::Listening);
         }
         if (wsClosed) {
-            if (errorText().isEmpty()) setError("Connection to Grok lost");
+            if (errorText().isEmpty()) setError("Connection to Grok lost", Fault::Dropped);
             finish(true);
             continue;
         }
@@ -582,19 +634,20 @@ void run(void*) {
                               (unsigned)(millis() - talkStartMs));
                 sessionReady = true;
                 setState(State::Listening);
-                if (cur.prompt.length()) sendPrompt(cur.prompt);  // an announcement: Grok speaks first
+                if (recordingNow) sendLine();
+                else if (cur.prompt.length()) sendPrompt(cur.prompt);  // an announcement: Grok speaks first
             } else if (millis() - phaseMs > CONNECT_TIMEOUT_MS) {
-                setError("Grok didn't answer the connection");
+                setError("Grok didn't answer the connection", Fault::NoAnswer);
                 finish(true);
             }
             continue;
         }
 
-        pumpMic();
+        if (!recordingNow) pumpMic();
         feedBacklog();
         if (millis() - lastRxMs > SILENT_LINK_MS) {
             Serial.printf("[grok] nothing from xAI for %u s: connection presumed dead\n", (unsigned)(SILENT_LINK_MS / 1000));
-            setError("Connection to Grok lost");
+            setError("Connection to Grok lost", Fault::Dropped);
             finish(true);
             continue;
         }
@@ -604,7 +657,10 @@ void run(void*) {
             finish(false);
         } else if ((s == State::Speaking || s == State::Thinking) && responseDone && !responding &&
                    !audio::speaking() && !backlogLeft()) {
-            if (endAfter) finish(false);  // Grok called end_conversation
+            if (recordingNow) {
+                if (++lineAt < cur.nLines) sendLine();
+                else finish(false);
+            } else if (endAfter) finish(false);  // Grok called end_conversation
             else setState(State::Listening);  // discussion mode: listen for a follow-up
         } else if (s == State::Listening && !speakingUser && !responding && sayReq.exchange(false)) {
             xSemaphoreTake(lock, portMAX_DELAY);
@@ -615,13 +671,13 @@ void run(void*) {
             const uint32_t limit = heardAny ? cur.followUpSec * 1000UL : FIRST_TURN_TIMEOUT_MS;
             if (inPhase > limit && !(cur.keepOpen && cur.keepOpen())) finish(false);
         } else if (s == State::Thinking && inPhase > THINK_TIMEOUT_MS) {
-            setError("Grok didn't answer");
+            setError("Grok didn't answer", Fault::NoAnswer);
             finish(true);
         } else if (s == State::Speaking && !responseDone && !audio::speaking() && !backlogLeft() &&
                    millis() - lastEventMs > STALL_TIMEOUT_MS) {
             // e.g. the rest of an answer after a tool's result never came: don't sit there for minutes
             Serial.printf("[grok] answer stalled: nothing from xAI for %u s\n", (unsigned)(STALL_TIMEOUT_MS / 1000));
-            setError("Grok stopped answering");
+            setError("Grok stopped answering", Fault::NoAnswer);
             finish(true);
         }
     }
@@ -635,7 +691,7 @@ void begin() {
 }
 
 bool start(const Session& s) {
-    if (active() || startReq) return false;
+    if (active() || startReq || (recordingNow && s.lines)) return false;
     pending = s;
     startReq = true;
     return true;
@@ -657,12 +713,16 @@ void captureNextReply(int16_t* buf, size_t maxSamples, void (*done)(size_t sampl
     divertDone = done;
     divertArmed = buf && maxSamples;
 }
-State state() { return st.load(); }
+State state() { return recordingNow ? State::Idle : st.load(); }
 
 bool active() {
     const State s = st.load();
-    return s != State::Idle && s != State::Error;
+    return s != State::Idle && s != State::Error && !recordingNow;
 }
+
+bool recording() { return recordingNow; }
+
+Fault takeFault() { return lastFault.exchange(Fault::None); }
 
 bool userSpeaking() { return speakingUser; }
 
