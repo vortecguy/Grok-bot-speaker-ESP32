@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ytm-bridge
+  namespace: grok-music
+spec:
+  replicas: 1  # queues live in memory: keep one replica
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: ytm-bridge}
+  template:
+    metadata:
+      labels: {app: ytm-bridge}
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull  # the package is private while the repo is; see README
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bridge
+          image: ghcr.io/vortecguy/grok-music-bridge:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: POT_URL
+              value: http://bgutil-pot.grok-music.svc:4416
+            - name: BRIDGE_CONFIG
+              value: /config/devices.yaml
+            - name: ACCOUNTS_DIR
+              value: /accounts
+            - name: STATE_DIR
+              value: /state
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: accounts, mountPath: /accounts, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            # each playing speaker runs one yt-dlp and one ffmpeg
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {memory: 1Gi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - name: config
+          configMap: {name: ytm-devices}
+        - name: accounts
+          secret:
+            secretName: ytm-accounts
+            defaultMode: 0440
+        - name: state
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ytm-bridge
+  namespace: grok-music
+spec:
+  # The speakers need a fixed LAN address. NodePort works on any Talos cluster: http://<node-ip>:30480.
+  # With MetalLB or another load balancer, switch to type: LoadBalancer and use its address instead.
+  type: NodePort
+  selector: {app: ytm-bridge}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30480

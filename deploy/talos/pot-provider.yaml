@@ -1,0 +1,40 @@
+# Proof-of-origin token server for yt-dlp (bgutil). Premium accounts mostly don't need tokens for
+# music.youtube.com, but YouTube changes that often, so it runs alongside and yt-dlp asks it when needed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bgutil-pot
+  namespace: grok-music
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: bgutil-pot}
+  template:
+    metadata:
+      labels: {app: bgutil-pot}
+    spec:
+      containers:
+        - name: pot
+          image: brainicism/bgutil-ytdlp-pot-provider:2.0.2  # keep in step with bgutil-ytdlp-pot-provider in bridge/requirements.txt
+          ports:
+            - containerPort: 4416
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          readinessProbe:
+            tcpSocket: {port: 4416}
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bgutil-pot
+  namespace: grok-music
+spec:
+  selector: {app: bgutil-pot}
+  ports:
+    - port: 4416
+      targetPort: 4416
