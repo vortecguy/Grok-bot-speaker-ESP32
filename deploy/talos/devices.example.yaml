@@ -1,0 +1,10 @@
+# Copy to devices.yaml (git-ignored) and fill in. Each speaker gets a token from
+# bridge/tools/new_device.py; only its sha256 goes here.
+accounts:
+  daniel: {}
+  # jamie:
+  #   brand_account: "123456789012345678901"   # only for a brand account
+devices:
+  - name: Kitchen
+    account: daniel
+    token_sha256: "replace-with-the-hash-from-new_device.py"

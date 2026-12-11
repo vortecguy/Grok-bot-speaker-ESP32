@@ -15,6 +15,7 @@
 #include "Home.h"
 #include "Intercom.h"
 #include "Memory.h"
+#include "Music.h"
 #include "Tuya.h"
 
 namespace assistant {
@@ -332,6 +333,11 @@ String functionsJson() {
 {"type":"function","name":"intercom_devices","description":"List the other Grok Bot devices in the home that are online, by name.","parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"drop_in","description":"Drop in on another Grok Bot in the home: opens a two-way audio call to it at once. Use when the user says 'drop in on <name>' or 'call the <name>'. The conversation with you ends and the call starts.","parameters":{"type":"object","properties":{"device":{"type":"string","description":"The device's name, e.g. Kitchen"}},"required":["device"]}},
 {"type":"function","name":"make_announcement","description":"Make an announcement on every other Grok Bot in the home. Use when the user says 'announce' or 'make an announcement'. If the user already said what to announce ('announce that dinner is ready'), pass it as message, worded as they said it: it is sent at once in your voice. Otherwise leave message out and don't ask what to announce: after a tone the device records what the user says next and sends it in their own voice.","parameters":{"type":"object","properties":{"message":{"type":"string","description":"What to announce, if the user said it, e.g. Dinner is ready"}}}})JSON";
+    if (music::configured())
+        f += R"JSON(,
+{"type":"function","name":"play_music","description":"Play music from the user's YouTube Music account on this speaker. Replaces what is playing. Call it straight away, without saying anything first: the conversation ends and the music starts.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"What to look for, e.g. 'Hello by Adele', 'Taylor Swift', 'Road Trip' (a playlist name). Empty for liked songs."},"kind":{"type":"string","enum":["song","radio","album","artist","playlist","liked"],"description":"song: that song, then similar ones; radio: a station based on a song or artist; album; artist: their songs; playlist: the user's own playlists first; liked: the user's liked songs"},"shuffle":{"type":"boolean","description":"Shuffle the queue (artists are always shuffled)"}},"required":["kind"]}},
+{"type":"function","name":"music_control","description":"Pause, resume, skip to the next or previous song, or stop the music on this speaker.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["pause","resume","next","previous","stop"]}},"required":["action"]}},
+{"type":"function","name":"now_playing","description":"What song is playing (or paused) on this speaker, and from what.","parameters":{"type":"object","properties":{}}})JSON";
     f += "]";
     return f;
 }
@@ -363,6 +369,14 @@ String instructions() {
              "yourself unless the tool tells you to.";
     }
     s += memory::instructions();
+    if (music::configured())
+        s += " You can play music on this speaker from the user's YouTube Music with play_music, and control it with "
+             "music_control. For a request to play something, call play_music at once and say nothing: the "
+             "conversation ends and the music starts. Music pauses while you talk and carries on afterwards. "
+             "\"Stop\" alone ends the conversation; use music_control only when the user mentions the music.";
+    else
+        s += " Music isn't set up on this speaker: if asked to play music, say the YouTube Music bridge can be added "
+             "on the device's settings page.";
     s += " When the user says stop, thank you, thanks, that's all, never mind or goodbye, call end_conversation: "
          "after thanks you may first say just \"You're welcome\", after stop say nothing.";
     return s;
@@ -427,6 +441,18 @@ String call(const String& name, const String& args, bool& end) {
                 r = result("Recording the announcement.");
             }
         }
+    } else if (name == "play_music") {
+        bool ok = false;
+        const String said = music::play(a["query"] | "", a["kind"] | "song", a["shuffle"] | false, ok);
+        end = ok;  // on success the music is the answer; otherwise Grok says what went wrong
+        r = result(said);
+    } else if (name == "music_control") {
+        bool ok = false;
+        const String said = music::control(a["action"] | "", ok);
+        end = ok;
+        r = result(said);
+    } else if (name == "now_playing") {
+        r = result(music::nowPlaying());
     } else if (name == "end_conversation") {
         end = true;
         r = result("Ending the conversation.");

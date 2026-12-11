@@ -25,7 +25,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Button (from the power end) | Does |
 |---|---|
 | 1 RESET | Restarts the board (settings are kept) |
-| 2 BOOT, 3 K3 (talk) | Tap: talk, or stop Grok and listen, silence an alarm, hang up a drop-in, send an announcement. Hold 1 s: hang up. Double tap: mute/unmute (kept). Hold 6 s: reopen the setup hotspot. |
+| 2 BOOT, 3 K3 (talk) | Tap: talk, or stop Grok and listen, silence an alarm, hang up a drop-in, send an announcement. Hold 1 s: hang up, or pause the music. Double tap: mute/unmute (kept). Hold 6 s: reopen the setup hotspot. |
 | 4 K2 | Volume up, with a high beep |
 | 5 K1 | Volume down, with a low beep |
 
@@ -57,6 +57,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Memory | Each conversation with xAI starts from nothing, so the device keeps what should carry over (`src/Memory.*`, LittleFS on the `spiffs` partition). **Facts:** "remember that my dog is called Biscuit", or anything lasting you mention; Grok saves a short note with its `remember` tool and is given the notes at the start of every conversation (up to 40). "What do you remember about me?", "forget that". **The last conversation:** its transcript is kept, and read by Grok only when you ask to continue it ("let's continue our last conversation"). "Erase what Grok remembers" on the settings page deletes both. |
 | Spoken errors | When something fails, the speaker says why: "I can't reach xAI. Check the internet connection.", "xAI isn't responding. Try again in a minute.", "The connection to xAI dropped.", "xAI didn't accept the API key", too many requests, not connected to WiFi, not signed in, microphone off. These have to play when xAI can't be reached, so the device records them in Grok's own voice ahead of time: shortly after it comes online it asks Grok to say each one, without sound or light, and keeps the audio in flash. It records them again when you change the voice. Until then, the error tone plays. |
 | Network name | Each unit answers to `grokbot-<name>.local`, the device name made DNS-safe (Kitchen: `grokbot-kitchen.local`), or `grokbot-<the hotspot's six characters>.local` before it has a name; the router's device list shows the same. It also takes `grokbot.local` when no other device answers to it, so a home with one unit keeps the short address. Grok tells you the address when asked how to change its settings. |
+| YouTube Music | "Play my liked songs", "play Hello by Adele", "play some Taylor Swift", "next song", "pause the music". Each speaker plays from its own YouTube Music account through the bridge in `bridge/`, which runs on the home Talos cluster (`deploy/talos/`); see `bridge/README.md`. Music pauses while Grok talks, during alarms, drop-ins and recordings, and carries on afterwards; chimes and announcements play over it. Set the bridge address and the speaker's token on the settings page. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 | Several units in earshot | When two or more Grok Bots with the same house code hear one "Hey Grok", the one that heard you best answers and the others stay quiet. Each compares your voice against its own background noise, so speakers and display units are judged alike. It takes about 0.3 s, and only when other units are online. A unit whose timer is ringing always takes it. Test with one board: `contend` in `tools/intercom/peer.py`. |
 
@@ -77,7 +78,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, barge-in, discussion-mode timers |
 | `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, echo cancelling while the speaker plays, capture buffer during a conversation |
 | `src/Echo.*` | SpeexDSP echo canceller (internal RAM) and residual-echo suppressor (PSRAM) |
-| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring; a longer answer waits in a PSRAM backlog in `Grok.cpp`), chimes |
+| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring; a longer answer waits in a PSRAM backlog in `Grok.cpp`), chimes, and a 4-second music queue that plays only while no speech is queued |
 | `src/Expander.*` | TCA9555: amplifier enable (EXIO8) and keys K1-K3 (EXIO9-11) |
 | `src/Button.*` | Talk button events (tap, double tap, hold, long hold) and the volume keys |
 | `src/Light.*` | The 7 WS2812 LEDs on GPIO38 (RMT) |
@@ -88,6 +89,9 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
+| `src/Music.*` | YouTube Music: the bridge calls behind Grok's music tools, and the task that streams raw PCM from the bridge into the music queue |
+| `bridge/` | The YouTube Music bridge (Python, FastAPI, ytmusicapi, yt-dlp, ffmpeg), its tests and image |
+| `deploy/talos/` | Kubernetes manifests for the bridge and its token server, and `add-account.sh` for each YouTube account's cookies |
 | `src/Intercom.*` | Drop-in and announcements on the local network: UDP discovery and calls, TCP announcements, AES-128-GCM with a key from the house code |
 | `src/Ws.*` | Our WebSocket client (replaces IDF 4.4's, which overflowed on xAI's long Cloudflare headers) |
 | `include/*CAs.h` | Root certificates for api.x.ai and Google Calendar, Let's Encrypt (Home Assistant over https), DigiCert (Tuya) |
@@ -100,9 +104,9 @@ Status: **0.1.0, running on the board** (December 2026).
 ## Secrets
 
 None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address, Home
-Assistant token and house code are entered on the device's settings page and kept in its NVS flash. Saved facts
-and the last conversation's transcript stay in the device's flash too, and are only sent to xAI as part of a
-conversation.
+Assistant token, house code and music token are entered on the device's settings page and kept in its NVS flash.
+Saved facts and the last conversation's transcript stay in the device's flash too, and are only sent to xAI as
+part of a conversation. YouTube cookies live only in the cluster's `ytm-accounts` Secret (see `bridge/README.md`).
 
 ## Build and flash
 
@@ -144,6 +148,11 @@ announce, `x` hang up.
 - **Spoken notices.** Messages the display edition showed on screen (sign-in problems, a reminder while offline)
   are only logged to serial; the light shows the state but doesn't say why.
 - **Drop-in with the speaker** hasn't been tested against a display unit yet.
+- **Music on the board.** The music path hasn't been played on hardware yet. Two things to
+  check: whether "Hey Grok" is heard over music (the detector listens to the echo-suppressed microphone then, and
+  the echo canceller now runs alongside it, which adds about 4.6 ms per 10 ms frame on core 0), and whether
+  streaming keeps up over WiFi. Music plays at 16 kHz for now; a higher rate needs the I2S clock and the
+  microphone path changed together.
 - **Calendar time zones.** An event's TZID is taken to be the device's own time zone.
 
 ## Rebuilding the wake word model
