@@ -15,5 +15,6 @@ COPY tools ./tools
 RUN useradd --uid 10001 --create-home bridge
 USER 10001
 ENV PYTHONUNBUFFERED=1 STATE_DIR=/state
+# h11: plain (not chunked) bodies for the speaker's HTTP/1.0 stream request.
 EXPOSE 8080
-CMD ["uvicorn", "ytm_bridge.app:build", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+CMD ["uvicorn", "ytm_bridge.app:build", "--factory", "--host", "0.0.0.0", "--port", "8080", "--http", "h11", "--no-access-log"]

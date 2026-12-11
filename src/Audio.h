@@ -1,6 +1,8 @@
 // The board's audio: the two microphones through the ES7210, and streamed speech out through the ES8311 and the
 // speaker amplifier.
-// Everything runs at 16 kHz, 16-bit, which is also the rate Grok is asked to send and receive.
+// Speech, chimes and the microphones are 16 kHz, 16-bit, which is also the rate Grok is asked to send and receive.
+// The I2S bus itself runs at 32 kHz so music can carry up to 16 kHz: speech is interpolated up and the microphones
+// decimated down by two (a 33-tap half-band filter each way), so nothing outside this module sees the bus rate.
 #pragma once
 
 #include <stddef.h>
@@ -8,7 +10,9 @@
 
 namespace audio {
 
-constexpr uint32_t RATE = 16000;
+constexpr uint32_t RATE = 16000;      // speech, chimes, microphones
+constexpr uint32_t BUS_RATE = 32000;  // the I2S bus, and music
+constexpr uint32_t MUSIC_RATE = BUS_RATE;
 
 enum class Chime : uint8_t { Listen, Done, Error, Alarm, Attention, VolumeUp, VolumeDown };  // Alarm: one round of beeps
 
@@ -32,10 +36,10 @@ uint32_t queuedPos();
 uint32_t playedPos();
 uint32_t lastSoundMs();   // millis() when the speaker last played real audio (not counting music)
 
-// Music: a second, smaller queue that plays only while the one above is empty, so speech, chimes and
+// Music (mono, MUSIC_RATE): a second, smaller queue that plays only while the one above is empty, so speech, chimes and
 // announcements play over it and the music carries on afterwards. Nothing else above counts it: playing(),
 // speaking() and lastSoundMs() stay about speech, so the rest of the device behaves as before.
-constexpr uint32_t MUSIC_QUEUE = RATE * 4;  // samples
+constexpr uint32_t MUSIC_QUEUE = MUSIC_RATE * 4;  // samples
 size_t playMusic(const int16_t* mono, size_t samples);  // returns the samples accepted
 size_t musicSpace();
 void stopMusic();         // drop the queued music, at once

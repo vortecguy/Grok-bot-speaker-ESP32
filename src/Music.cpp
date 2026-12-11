@@ -21,12 +21,14 @@ String baseUrl, token;
 std::atomic<bool> wanted{false};    // the user wants music (played, resumed, skipped; not paused or stopped)
 std::atomic<bool> allowed{false};   // the speaker is free (see loop())
 std::atomic<bool> live{false};      // a stream is connected
-std::atomic<bool> pauseReq{false};  // the button paused: tell the bridge from the music task
+std::atomic<bool> pauseReq{false};  // the button paused: tell the bridge once the stream is closed
 std::atomic<uint32_t> restartGen{0};  // bumped by a tool call that changes what plays: start a new stream
 std::atomic<int32_t> lastPlayed{-1};  // samples of the last stream that were heard; -1 unknown
 uint32_t freeSince = 0;               // loop task only
+uint8_t* buf = nullptr;               // stream buffer, in PSRAM
+constexpr size_t BUF_BYTES = 2048;
 
-uint32_t queuedTotal = 0;  // music task only: samples given to audio::playMusic() since start-up
+uint32_t queuedTotal = 0;  // loop task only: samples given to audio::playMusic() since start-up
 
 struct Target {
     String url, token;
@@ -92,118 +94,150 @@ int32_t heard(uint32_t base, uint32_t sent) {
 
 enum class End { Stopped, Finished, NothingToPlay, Failed };
 
-// One stream connection, until it ends or the music should stop. Reports how many samples were heard.
-End stream(int32_t played, int32_t& heardOut) {
+// The stream is pumped from the loop task in short, non-blocking steps: a task of its own would need an internal
+// RAM stack, and creating and freeing one each time music starts fragments the memory Grok's TLS connection needs.
+WiFiClient streamClient;
+HTTPClient streamHttp;
+bool open = false;        // a stream connection is up
+uint32_t base = 0, sent = 0, lastData = 0, gen = 0;
+size_t have = 0;          // bytes in buf, at most one left over between reads (half a sample)
+int failures = 0;
+uint32_t retryAt = 0;     // after a failure, not before this
+uint32_t statMs = 0, statBytes = 0, statFull = 0, statEmpty = 0;
+
+bool openStream() {
     const Target t = target();
-    WiFiClient client;
-    HTTPClient http;
-    http.useHTTP10(true);  // no chunked encoding: the body is raw PCM until the bridge closes
-    http.setConnectTimeout(4000);
-    http.setTimeout(15000);
-    String url = t.url + "/v1/stream?rate=" + String(audio::RATE) + "&played=" + String(played);
-    if (!http.begin(client, url)) return End::Failed;
-    http.addHeader("Authorization", "Bearer " + t.token);
-    const int code = http.GET();
+    streamHttp.useHTTP10(true);  // the bridge answers HTTP/1.0 with a plain body: raw PCM until it closes
+    streamHttp.setConnectTimeout(1500);  // on the home network; blocks the loop task at most this long
+    streamHttp.setTimeout(3000);
+    const String url = t.url + "/v1/stream?rate=" + String(audio::MUSIC_RATE) + "&played=" + String(lastPlayed.load());
+    if (!streamHttp.begin(streamClient, url)) return false;
+    streamHttp.addHeader("Authorization", "Bearer " + t.token);
+    gen = restartGen.load();
+    const int code = streamHttp.GET();
+    if (code == 200) {
+        open = live = true;
+        base = queuedTotal;
+        sent = have = 0;
+        lastData = statMs = millis();
+        statBytes = statFull = statEmpty = 0;
+        Serial.println("[music] streaming");
+        return true;
+    }
+    streamHttp.end();
     if (code == 404) {
-        http.end();
-        return End::NothingToPlay;
+        failures = 0;
+        wanted = false;
+        lastPlayed = -1;
+        Serial.println("[music] queue finished");
+        return true;  // not a failure
     }
-    if (code != 200) {
-        Serial.printf("[music] stream: HTTP %d %s\n", code, code <= 0 ? HTTPClient::errorToString(code).c_str() : "");
-        http.end();
-        return End::Failed;
+    Serial.printf("[music] stream: HTTP %d %s\n", code, code <= 0 ? HTTPClient::errorToString(code).c_str() : "");
+    return false;
+}
+
+void closeStream(End end) {
+    int32_t h;
+    if (end == End::Stopped) {
+        h = heard(base, sent);
+        audio::stopMusic();  // drop what was queued, now; the bridge resumes from what was heard
+    } else {
+        h = sent;  // everything queued will still be heard
     }
-    WiFiClient* s = http.getStreamPtr();
-    const uint32_t base = queuedTotal;
-    const uint32_t gen = restartGen.load();
-    uint32_t sent = 0, lastData = millis();
-    alignas(4) static uint8_t buf[2048];  // read as 16-bit samples: keep it aligned
-    size_t have = 0;  // bytes in buf, at most one left over between reads (half a sample)
-    live = true;
-    Serial.println("[music] streaming");
-    End end = End::Finished;
-    for (;;) {
-        if (!wanted || !allowed || gen != restartGen.load()) {
-            end = End::Stopped;
-            break;
+    // A tool call that changed what plays (play, next, previous) starts the new stream from its beginning.
+    lastPlayed = gen != restartGen.load() ? -1 : h;
+    streamHttp.end();
+    streamClient.stop();
+    open = live = false;
+    Serial.printf("[music] stream ended (%d), %u ms heard\n", (int)end, (unsigned)((int64_t)h * 1000 / audio::MUSIC_RATE));
+    if (end == End::Failed) {
+        if (++failures >= MAX_FAILURES) {
+            Serial.println("[music] giving up after repeated failures");
+            wanted = false;
+            failures = 0;
+        } else {
+            retryAt = millis() + 2000 * failures;
         }
+    } else {
+        failures = 0;
+    }
+}
+
+// Moves what has arrived into the music queue; returns at once when there is nothing to do.
+void pumpStream() {
+    if (millis() - statMs >= 5000) {  // diagnostics: is the speaker keeping up with the stream?
+        const uint32_t queued = audio::MUSIC_QUEUE - audio::musicSpace();
+        Serial.printf("[music] 5 s: %u KB in (%u KB/s needed), queue %u ms, full %u, empty %u, RSSI %d\n",
+                      (unsigned)(statBytes / 1024), (unsigned)(audio::MUSIC_RATE * 2 / 1024),
+                      (unsigned)(queued * 1000 / audio::MUSIC_RATE), (unsigned)statFull, (unsigned)statEmpty,
+                      (int)WiFi.RSSI());
+        statMs = millis();
+        statBytes = statFull = statEmpty = 0;
+    }
+    WiFiClient* s = streamHttp.getStreamPtr();
+    for (int rounds = 0; rounds < 8; rounds++) {  // at most 16 KB per loop pass
         const size_t space = audio::musicSpace();
         if (space < 256) {  // the music queue is full: the speaker paces the stream
+            statFull++;
             lastData = millis();
-            vTaskDelay(pdMS_TO_TICKS(20));
-            continue;
+            return;
         }
-        const int avail = s->available();
+        const int avail = s ? s->available() : 0;
         if (avail <= 0) {
-            if (!s->connected()) break;  // the bridge finished (end of the queue, or it moved on)
-            if (millis() - lastData > STALL_MS) {
+            statEmpty++;
+            if (!s || !s->connected()) {
+                closeStream(End::Finished);  // the bridge finished (end of the queue, or it moved on)
+            } else if (millis() - lastData > STALL_MS) {
                 Serial.println("[music] the bridge stopped sending");
-                end = End::Failed;
-                break;
+                closeStream(End::Failed);
             }
-            vTaskDelay(pdMS_TO_TICKS(10));
-            continue;
+            return;
         }
-        size_t want = sizeof buf - have;
+        size_t want = BUF_BYTES - have;
         if (want > space * 2) want = space * 2;
         if (want > (size_t)avail) want = avail;
         const int got = s->read(buf + have, want);
-        if (got <= 0) continue;
+        if (got <= 0) return;
         lastData = millis();
+        statBytes += got;
         have += got;
-        const size_t samples = have / 2;
-        const size_t took = audio::playMusic((const int16_t*)buf, samples);  // all of it: space was checked
+        const size_t took = audio::playMusic((const int16_t*)buf, have / 2);  // all of it: space was checked
         queuedTotal += took;
         sent += took;
         const size_t used = took * 2;
         memmove(buf, buf + used, have - used);
         have -= used;
     }
-    heardOut = heard(base, sent);
-    if (end == End::Stopped) audio::stopMusic();  // drop what was queued, now; the bridge resumes from heardOut
-    else heardOut = sent;                          // everything queued will still be heard
-    live = false;
-    http.end();
-    Serial.printf("[music] stream ended (%d), %u ms heard\n", (int)end, (unsigned)((int64_t)heardOut * 1000 / audio::RATE));
-    return end;
 }
 
-void run(void*) {
-    int failures = 0;
-    for (;;) {
-        if (pauseReq.exchange(false)) {
-            String r;
-            JsonDocument body;
-            body["action"] = "pause";
-            body["played"] = lastPlayed.load();
-            String b;
-            serializeJson(body, b);
-            request("POST", "/v1/control", b, r);
-        }
-        if (!wanted || !allowed || WiFi.status() != WL_CONNECTED || !configured()) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            continue;
-        }
-        int32_t h = -1;
-        const End e = stream(lastPlayed.load(), h);
-        lastPlayed = h;
-        switch (e) {
-            case End::Stopped:
-            case End::Finished: failures = 0; break;  // Finished: the next connection says whether more follows
-            case End::NothingToPlay:
-                failures = 0;
-                wanted = false;
-                Serial.println("[music] queue finished");
-                break;
-            case End::Failed:
-                if (++failures >= MAX_FAILURES) {
-                    Serial.println("[music] giving up after repeated failures");
-                    wanted = false;
-                    failures = 0;
-                } else {
-                    vTaskDelay(pdMS_TO_TICKS(2000 * failures));
-                }
-                break;
+void sendPause() {
+    String r, b;
+    JsonDocument body;
+    body["action"] = "pause";
+    body["played"] = lastPlayed.load();
+    serializeJson(body, b);
+    request("POST", "/v1/control", b, r);
+}
+
+// The loop task's share of the music, every pass.
+void service() {
+    if (open) {
+        if (!wanted || !allowed || gen != restartGen.load()) closeStream(End::Stopped);
+        else pumpStream();
+    }
+    if (open) return;
+    if (pauseReq.exchange(false)) sendPause();
+    if (!wanted || !allowed || WiFi.status() != WL_CONNECTED || !configured() || !buf) return;
+    if (retryAt && (int32_t)(millis() - retryAt) < 0) return;
+    retryAt = 0;
+    if (!openStream()) {
+        open = live = false;
+        if (++failures >= MAX_FAILURES) {
+            Serial.println("[music] giving up after repeated failures");
+            wanted = false;
+            failures = 0;
+        } else {
+            retryAt = millis() + 2000 * failures;
         }
     }
 }
@@ -212,8 +246,7 @@ void run(void*) {
 
 void begin() {
     lock = xSemaphoreCreateMutex();
-    // Core 1 with the grok task, below it: the microphone, speaker and echo canceller have core 0.
-    xTaskCreatePinnedToCore(run, "music", 8192, nullptr, 2, nullptr, 1);
+    buf = (uint8_t*)heap_caps_malloc(BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 void configure(const String& url, const String& tok) {
@@ -274,13 +307,14 @@ void loop(bool free) {
     if (!free) {
         freeSince = 0;
         allowed = false;
-        return;
+    } else {
+        if (!freeSince) freeSince = millis() | 1;
+        allowed = millis() - freeSince >= RESUME_AFTER_MS;
     }
-    if (!freeSince) freeSince = millis() | 1;
-    allowed = millis() - freeSince >= RESUME_AFTER_MS;
+    service();
 }
 
-// The music task notices within a few milliseconds and drops what is queued; until then, whatever starts plays
+// The loop task notices on its next pass and drops what is queued; until then, whatever starts plays
 // over the music anyway (speech goes first).
 void suspend() {
     freeSince = 0;

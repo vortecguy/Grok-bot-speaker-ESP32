@@ -28,6 +28,10 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            # uvicorn's default (httptools) engine sends chunked framing even to the speaker's HTTP/1.0 request,
+            # and the speaker would play the chunk headers as sound. h11 sends plain bytes to HTTP/1.0 clients.
+            - name: UVICORN_HTTP
+              value: h11
             - name: POT_URL
               value: http://bgutil-pot.grok-music.svc:4416
             - name: BRIDGE_CONFIG
