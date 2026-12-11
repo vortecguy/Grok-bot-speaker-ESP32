@@ -2,7 +2,8 @@
 
 A small service on the Talos cluster that lets each Grok bot speaker play YouTube Music from its own account.
 The speaker asks Grok ("play my liked songs"), Grok calls the bridge, and the speaker pulls the music as plain
-16 kHz PCM over HTTP, so the ESP32 needs no decoder.
+32 kHz PCM over HTTP, so the ESP32 needs no decoder. The bridge runs uvicorn with the h11 engine: the
+default one sends chunked framing even to the speaker's HTTP/1.0 request, and the speaker would play it as noise.
 
 ```
 speaker --(token)--> /v1/play, /v1/control, /v1/now   (ytmusicapi: search, playlists, liked songs, radio)
@@ -72,7 +73,7 @@ All `/v1` calls take `Authorization: Bearer <speaker token>`. Responses carry a 
 | `POST /v1/play` | `{"query", "kind": song\|radio\|album\|artist\|playlist\|liked, "shuffle"}` | Replaces the queue |
 | `POST /v1/control` | `{"action": pause\|resume\|next\|previous\|stop, "played"}` | Changes playback |
 | `GET /v1/now` | `?played=` | What's playing and where |
-| `GET /v1/stream` | `?rate=16000&played=` | Raw s16le mono PCM until the queue ends; ends early on any command |
+| `GET /v1/stream` | `?rate=32000&played=` (the speaker asks for 32 kHz) | Raw s16le mono PCM until the queue ends; ends early on any command |
 | `GET /healthz`, `GET /metrics` | | Liveness and Prometheus metrics |
 
 Songs and radio continue with YouTube Music's own "up next" when the queue runs out.

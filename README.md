@@ -78,7 +78,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, barge-in, discussion-mode timers |
 | `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, echo cancelling while the speaker plays, capture buffer during a conversation |
 | `src/Echo.*` | SpeexDSP echo canceller (internal RAM) and residual-echo suppressor (PSRAM) |
-| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring; a longer answer waits in a PSRAM backlog in `Grok.cpp`), chimes, and a 4-second music queue that plays only while no speech is queued |
+| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring; a longer answer waits in a PSRAM backlog in `Grok.cpp`), chimes, and a 4-second music queue that plays only while no speech is queued. The bus runs at 32 kHz for music; speech is interpolated up and the microphones decimated down, so the rest of the device works at 16 kHz |
 | `src/Expander.*` | TCA9555: amplifier enable (EXIO8) and keys K1-K3 (EXIO9-11) |
 | `src/Button.*` | Talk button events (tap, double tap, hold, long hold) and the volume keys |
 | `src/Light.*` | The 7 WS2812 LEDs on GPIO38 (RMT) |
@@ -148,11 +148,10 @@ announce, `x` hang up.
 - **Spoken notices.** Messages the display edition showed on screen (sign-in problems, a reminder while offline)
   are only logged to serial; the light shows the state but doesn't say why.
 - **Drop-in with the speaker** hasn't been tested against a display unit yet.
-- **Music on the board.** The music path hasn't been played on hardware yet. Two things to
-  check: whether "Hey Grok" is heard over music (the detector listens to the echo-suppressed microphone then, and
-  the echo canceller now runs alongside it, which adds about 4.6 ms per 10 ms frame on core 0), and whether
-  streaming keeps up over WiFi. Music plays at 16 kHz for now; a higher rate needs the I2S clock and the
-  microphone path changed together.
+- **Music on the board.** Played on hardware (Little Girls Room): 32 kHz streams keep up with room to spare
+  (62 KB/s needed, the 4 s queue stays full), skips and "Hey Grok" over music work. Each new song starts about
+  7 s after the last, while the bridge fetches it; fetching the next song ahead would close that gap. Free internal
+  RAM seemed to drop about 0.5 KB per conversation in one test; worth watching over a longer run.
 - **Calendar time zones.** An event's TZID is taken to be the device's own time zone.
 
 ## Rebuilding the wake word model
