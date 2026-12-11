@@ -25,12 +25,22 @@ size_t readMic(int16_t* slots, size_t frames, uint32_t waitMs);
 // Streamed playback (mono, 16 kHz). Queues up to a minute; returns the samples accepted.
 size_t play(const int16_t* mono, size_t samples);
 void stop();              // drop everything queued, at once (barge-in)
-bool playing();           // queued audio or the speaker still on
+bool playing();           // queued audio or the speaker still on (music alone doesn't count)
 bool speaking();          // queued audio, or real sound sent to the speaker in the last 200 ms (amp may be idling)
 // Stream positions, in samples since start-up: what has been queued, and what has gone to the speaker.
 uint32_t queuedPos();
 uint32_t playedPos();
-uint32_t lastSoundMs();   // millis() when the speaker last played real audio
+uint32_t lastSoundMs();   // millis() when the speaker last played real audio (not counting music)
+
+// Music: a second, smaller queue that plays only while the one above is empty, so speech, chimes and
+// announcements play over it and the music carries on afterwards. Nothing else above counts it: playing(),
+// speaking() and lastSoundMs() stay about speech, so the rest of the device behaves as before.
+constexpr uint32_t MUSIC_QUEUE = RATE * 4;  // samples
+size_t playMusic(const int16_t* mono, size_t samples);  // returns the samples accepted
+size_t musicSpace();
+void stopMusic();         // drop the queued music, at once
+uint32_t musicPlayedPos();  // music samples that have gone to the speaker since start-up
+uint32_t lastMusicMs();   // millis() when the speaker last played music
 uint8_t level();          // current output loudness 0-255, for the animation
 void chime(Chime c);
 void dump();  // logs the codec registers (diagnostics)

@@ -6,7 +6,8 @@
 //
 // Buttons, along the board from the power end: RESET, BOOT, K3, K2, K1. K3 (or BOOT) is the talk button: tap to
 // talk (while Grok talks: stop it and listen; also stops a ringing alarm, hangs up a drop-in and sends a recording
-// announcement). Hold 1 s hangs up. Double tap mutes/unmutes the microphone. Hold 6 s reopens the setup hotspot.
+// announcement). Hold 1 s hangs up, or with nothing to hang up pauses the music. Double tap mutes/unmutes the
+// microphone. Hold 6 s reopens the setup hotspot.
 // K2 turns the volume up, K1 down.
 #include <Arduino.h>
 #include <ESPmDNS.h>
@@ -29,6 +30,7 @@
 #include "Intercom.h"
 #include "Button.h"
 #include "Light.h"
+#include "Music.h"
 #include "RootCAs.h"
 #include "Tuya.h"
 #include "Wake.h"
@@ -99,6 +101,12 @@ WiFiManagerParameter pDevName("devname", "This device's name, e.g. Kitchen", "",
 WiFiManagerParameter pHouse("house", "House code (blank keeps the saved one; - removes it and turns drop-in off)", "",
                             64, "type='password'");
 WiFiManagerParameter pDropIn("dropin", "Let the others drop in on this device (1 = yes)", "", 1);
+WiFiManagerParameter pMusicIntro(
+    "<hr><p><b>YouTube Music:</b> the address of the music bridge on your home cluster and this speaker's token "
+    "(see bridge/README.md). Each speaker's token picks the YouTube account it plays from.</p>");
+WiFiManagerParameter pMusicUrl("musurl", "Music bridge address, e.g. http://10.0.0.20:30480 (http only)", "", 100);
+WiFiManagerParameter pMusicTok("mustok", "Music token (blank keeps the saved one; - removes it)", "", 64,
+                               "type='password'");
 
 void setNum(WiFiManagerParameter& p, int v) {
     char b[8];
@@ -126,6 +134,8 @@ void fillParams() {
     pTuyaId.setValue(config.tuyaId.c_str(), pTuyaId.getValueLength());
     pTuyaSecret.setValue("", pTuyaSecret.getValueLength());
     pHaUrl.setValue(config.haUrl.c_str(), pHaUrl.getValueLength());
+    pMusicUrl.setValue(config.musicUrl.c_str(), pMusicUrl.getValueLength());
+    pMusicTok.setValue("", pMusicTok.getValueLength());
     pHaToken.setValue("", pHaToken.getValueLength());
     pDevName.setValue(config.deviceName.c_str(), pDevName.getValueLength());
     pHouse.setValue("", pHouse.getValueLength());
@@ -221,7 +231,15 @@ void onSaveParams() {
     if (house == "-") config.houseCode = "";
     else if (house.length()) config.houseCode = house;
     config.allowDropIn = clampInt(pDropIn.getValue(), 0, 1, config.allowDropIn);
+    String musUrl = pMusicUrl.getValue();
+    musUrl.trim();
+    config.musicUrl = musUrl;
+    String musTok = pMusicTok.getValue();
+    musTok.trim();
+    if (musTok == "-") config.musicToken = "";
+    else if (musTok.length()) config.musicToken = musTok;
     config.save();
+    music::configure(config.musicUrl, config.musicToken);
     applyIntercom();
     calendar::setUrl(config.calendarUrl);
     home::configure(config.haUrl, config.haToken);
@@ -302,6 +320,7 @@ void talk(const String& prompt = String()) {
     s.webSearch = config.webSearch;
     s.bargeIn = config.bargeIn;
     s.chimes = config.chimes;
+    music::suspend();  // the music waits until the conversation is over
     grok::start(s);
 }
 
@@ -394,6 +413,7 @@ void handleButton() {
         case button::Event::Hold:
             if (intercom::call() != intercom::Call::None) intercom::hangUp();
             else if (grok::active()) grok::end();
+            else if (music::active()) music::stopByUser();
             break;
         case button::Event::LongHold: openHotspot(); break;
         case button::Event::None: break;
@@ -480,6 +500,8 @@ void setup() {
     calendar::setUrl(config.calendarUrl);
     intercom::begin();
     applyIntercom();
+    music::begin();
+    music::configure(config.musicUrl, config.musicToken);
     setenv("TZ", config.timezone.c_str(), 1);
     tzset();
 
@@ -498,7 +520,7 @@ void setup() {
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
                                     &pSearch, &pBarge, &pVol, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
-                                    &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn}) {
+                                    &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn, &pMusicIntro, &pMusicUrl, &pMusicTok}) {
         wm.addParameter(p);
     }
     const char* menu[] = {"param", "wifi", "info", "restart"};
@@ -587,6 +609,9 @@ void loop() {
     handleButton();
     assistant::loop();
     intercom::loop(ready() && !grok::active(), !config.muted);
+    // Music only while nothing else needs the speaker or microphone for long; announcements and chimes play over it.
+    music::loop(ready() && !grok::active() && !assistant::ringing() && intercom::call() == intercom::Call::None &&
+                intercom::recording() == intercom::Rec::None);
     {
         const String n = intercom::takeNotice();
         if (n.length()) showNotice(n);

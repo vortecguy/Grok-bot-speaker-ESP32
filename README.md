@@ -25,7 +25,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Button (from the power end) | Does |
 |---|---|
 | 1 RESET | Restarts the board (settings are kept) |
-| 2 BOOT, 3 K3 (talk) | Tap: talk, or stop Grok and listen, silence an alarm, hang up a drop-in, send an announcement. Hold 1 s: hang up. Double tap: mute/unmute (kept). Hold 6 s: reopen the setup hotspot. |
+| 2 BOOT, 3 K3 (talk) | Tap: talk, or stop Grok and listen, silence an alarm, hang up a drop-in, send an announcement. Hold 1 s: hang up, or pause the music. Double tap: mute/unmute (kept). Hold 6 s: reopen the setup hotspot. |
 | 4 K2 | Volume up, with a high beep |
 | 5 K1 | Volume down, with a low beep |
 
@@ -53,6 +53,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
 | Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com with the Smart Life app linked; paste its Access ID and Secret on the settings page (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
+| YouTube Music | "Play my liked songs", "play Hello by Adele", "play some Taylor Swift", "next song", "pause the music". Each speaker plays from its own YouTube Music account through the bridge in `bridge/`, which runs on the home Talos cluster (`deploy/talos/`); see `bridge/README.md`. Music pauses while Grok talks, during alarms, drop-ins and recordings, and carries on afterwards; chimes and announcements play over it. Set the bridge address and the speaker's token on the settings page. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 
 ## Settings page
@@ -72,7 +73,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Grok.*` | Realtime client: `wss://api.x.ai/v1/realtime?model=grok-voice-latest`, 16 kHz PCM both ways, server VAD, barge-in, discussion-mode timers |
 | `src/Wake.*` | The only microphone reader: "Hey Grok" detector when idle, echo cancelling while the speaker plays, capture buffer during a conversation |
 | `src/Echo.*` | SpeexDSP echo canceller (internal RAM) and residual-echo suppressor (PSRAM) |
-| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring), chimes |
+| `src/Audio.*` | One I2S port in 4-slot TDM: ES8311 out, ES7210 in (slot 0 mic, slot 3 speaker loopback); streamed speech (1-minute PSRAM ring), chimes, and a 4-second music queue that plays only while no speech is queued |
 | `src/Expander.*` | TCA9555: amplifier enable (EXIO8) and keys K1-K3 (EXIO9-11) |
 | `src/Button.*` | Talk button events (tap, double tap, hold, long hold) and the volume keys |
 | `src/Light.*` | The 7 WS2812 LEDs on GPIO38 (RMT) |
@@ -81,6 +82,9 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
+| `src/Music.*` | YouTube Music: the bridge calls behind Grok's music tools, and the task that streams raw PCM from the bridge into the music queue |
+| `bridge/` | The YouTube Music bridge (Python, FastAPI, ytmusicapi, yt-dlp, ffmpeg), its tests and image |
+| `deploy/talos/` | Kubernetes manifests for the bridge and its token server, and `add-account.sh` for each YouTube account's cookies |
 | `src/Intercom.*` | Drop-in and announcements on the local network: UDP discovery and calls, TCP announcements, AES-128-GCM with a key from the house code |
 | `src/Ws.*` | Our WebSocket client (replaces IDF 4.4's, which overflowed on xAI's long Cloudflare headers) |
 | `include/*CAs.h` | Root certificates for api.x.ai and Google Calendar, Let's Encrypt (Home Assistant over https), DigiCert (Tuya) |
@@ -93,7 +97,8 @@ Status: **0.1.0, running on the board** (December 2026).
 ## Secrets
 
 None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address, Home
-Assistant token and house code are entered on the device's settings page and kept in its NVS flash.
+Assistant token, house code and music token are entered on the device's settings page and kept in its NVS flash.
+YouTube cookies live only in the cluster's `ytm-accounts` Secret (see `bridge/README.md`).
 
 ## Build and flash
 
@@ -137,6 +142,11 @@ announce, `x` hang up.
 - **`grokbot.local` clash.** Every unit, speaker or display, answers to the same mDNS name; with more than one,
   use each device's IP address.
 - **Drop-in with the speaker** hasn't been tested against a display unit yet.
+- **Music on the board.** The music path hasn't been played on hardware yet. Two things to
+  check: whether "Hey Grok" is heard over music (the detector listens to the echo-suppressed microphone then, and
+  the echo canceller now runs alongside it, which adds about 4.6 ms per 10 ms frame on core 0), and whether
+  streaming keeps up over WiFi. Music plays at 16 kHz for now; a higher rate needs the I2S clock and the
+  microphone path changed together.
 - **Calendar time zones.** An event's TZID is taken to be the device's own time zone.
 
 ## Rebuilding the wake word model

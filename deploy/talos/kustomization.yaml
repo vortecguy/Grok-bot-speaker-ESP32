@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: grok-music
+resources:
+  - namespace.yaml
+  - pot-provider.yaml
+  - bridge.yaml
+configMapGenerator:
+  - name: ytm-devices
+    files:
+      - devices.yaml
+# The ytm-accounts Secret holds YouTube cookies, so it never lives in git: add-account.sh creates it.

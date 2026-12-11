@@ -112,8 +112,11 @@ void listen(void*) {
             ref[i] = slots[audio::MIC_SLOTS * i + audio::REF_SLOT];
         }
         // The echo canceller only while there is an echo (it costs ~4.6 ms a frame); the wake word isn't listening
-        // then, so the time is free. Otherwise the microphone passes through untouched.
-        if (audio::playing() || millis() - audio::lastSoundMs() < ECHO_RUN_MS) {
+        // then (except over music), so the time is mostly free. Otherwise the microphone passes through untouched.
+        // Music counts too: "Hey Grok" is listened for over it, on the echo-suppressed signal (below).
+        const bool musicEcho = millis() - audio::lastMusicMs() < ECHO_TAIL_MS;
+        if (audio::playing() || millis() - audio::lastSoundMs() < ECHO_RUN_MS ||
+            millis() - audio::lastMusicMs() < ECHO_RUN_MS) {
             echo::process(mono, ref, mono, suppressed);
             if (echo::lastUs() > statEchoUs) statEchoUs = echo::lastUs();
         } else {
@@ -140,7 +143,7 @@ void listen(void*) {
         // on silence afterwards doesn't count, so a follow-up question is heard ~0.35 s after Grok stops).
         const bool echo = audio::queuedPos() != audio::playedPos() || millis() - audio::lastSoundMs() < ECHO_TAIL_MS;
         if (capturing) {
-            if (!echo) pushCapture(mono, STEP_SAMPLES);
+            if (!echo && !musicEcho) pushCapture(mono, STEP_SAMPLES);
             else if (hearOverSpeaker) pushCapture(suppressed, STEP_SAMPLES);
             needReset = true;
             continue;
@@ -156,7 +159,9 @@ void listen(void*) {
             needReset = false;
         }
         size_t used = 0;
-        const FrontendOutput out = FrontendProcessSamples(&frontend, mono, STEP_SAMPLES, &used);
+        // Over music the detector hears what is left after the echo canceller and suppressor. Untested on the
+        // board: if music still triggers it or hides "Hey Grok", the button always works.
+        const FrontendOutput out = FrontendProcessSamples(&frontend, musicEcho ? suppressed : mono, STEP_SAMPLES, &used);
         if (out.size != FEATURES) continue;
         int8_t* dst = input->data.int8 + frames * FEATURES;
         for (int i = 0; i < FEATURES; i++) dst[i] = quantise(out.values[i]);

@@ -44,6 +44,12 @@ std::atomic<uint32_t> head{0};  // free-running sample counters: producer writes
 std::atomic<uint32_t> tail{0};
 std::atomic<bool> flushReq{false};
 std::atomic<uint32_t> flushTo{0};  // stop() drops what was queued up to here, not what comes after
+std::atomic<uint32_t> musicHead{0};  // the music queue, the same way
+std::atomic<uint32_t> musicTail{0};
+std::atomic<bool> musicFlushReq{false};
+int16_t* musicRing = nullptr;
+volatile bool lastWasMusic = false;  // what the player sent last: music, or speech and chimes
+volatile uint32_t musicMs = 0;
 volatile bool ampOn = false;
 volatile uint32_t soundMs = 0;
 volatile uint8_t outLevel = 0;
@@ -199,7 +205,12 @@ void player(void*) {
             }
             waiting = false;
         }
-        const uint32_t avail = head.load() - tail.load();
+        if (musicFlushReq.exchange(false)) musicTail.store(musicHead.load());
+        // Speech first; music only while no speech is queued.
+        const uint32_t speech = head.load() - tail.load();
+        const uint32_t music = musicHead.load() - musicTail.load();
+        const bool fromMusic = speech == 0 && music > 0;
+        const uint32_t avail = fromMusic ? music : speech;
         if (!ampOn) {
             if (avail == 0) {
                 waiting = false;
@@ -241,21 +252,33 @@ void player(void*) {
         }
         idleSince = 0;
         const uint32_t n = avail > 256 ? 256 : avail;
-        const uint32_t t = tail.load();
         float sum = 0;
-        for (uint32_t i = 0; i < n; i++) {
-            const int16_t v = ring[(t + i) % RING];
-            for (int k = 0; k < SLOTS; k++) st[SLOTS * i + k] = v;
-            sum += (float)v * v;
+        if (fromMusic) {
+            const uint32_t t = musicTail.load();
+            for (uint32_t i = 0; i < n; i++) {
+                const int16_t v = musicRing[(t + i) % MUSIC_QUEUE];
+                for (int k = 0; k < SLOTS; k++) st[SLOTS * i + k] = v;
+                sum += (float)v * v;
+            }
+            musicTail.store(t + n);
+        } else {
+            const uint32_t t = tail.load();
+            for (uint32_t i = 0; i < n; i++) {
+                const int16_t v = ring[(t + i) % RING];
+                for (int k = 0; k < SLOTS; k++) st[SLOTS * i + k] = v;
+                sum += (float)v * v;
+            }
+            tail.store(t + n);
         }
-        tail.store(t + n);
+        lastWasMusic = fromMusic;
         played += n;
         // Loudness for the animation: RMS on a rough log scale, smoothed.
         const float rms = sqrtf(sum / n);
         const float lvl = rms < 50 ? 0 : fminf(255.f, (log10f(rms) - 1.7f) * 120.f);
         smooth = lvl > smooth ? lvl : smooth * 0.85f + lvl * 0.15f;
         outLevel = (uint8_t)smooth;
-        soundMs = millis();
+        if (fromMusic) musicMs = millis();
+        else soundMs = millis();
         size_t done;
         i2s_write(PORT, st, n * FRAME_BYTES, &done, portMAX_DELAY);
     }
@@ -281,7 +304,8 @@ void tone(float hz, int ms, float amp) {
 bool begin() {
     amp(false);
     ring = (int16_t*)ps_malloc(RING * sizeof(int16_t));
-    if (!ring) return false;
+    musicRing = (int16_t*)ps_malloc(MUSIC_QUEUE * sizeof(int16_t));
+    if (!ring || !musicRing) return false;
 
     i2s_config_t cfg = {};
     cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_RX);
@@ -358,7 +382,8 @@ void stop() {
     flushReq = true;
 }
 
-bool playing() { return ampOn || head.load() != tail.load(); }
+// The amplifier also stays on for music; that isn't "playing" for the rest of the device.
+bool playing() { return head.load() != tail.load() || (ampOn && !lastWasMusic); }
 
 bool speaking() { return head.load() != tail.load() || millis() - soundMs < 200; }
 
@@ -366,6 +391,24 @@ uint32_t queuedPos() { return head.load(); }
 uint32_t playedPos() { return tail.load(); }
 
 uint32_t lastSoundMs() { return soundMs; }
+
+size_t musicSpace() { return MUSIC_QUEUE - (musicHead.load() - musicTail.load()); }
+
+size_t playMusic(const int16_t* mono, size_t n) {
+    if (!ready) return 0;
+    const uint32_t h = musicHead.load();
+    const size_t space = musicSpace();
+    if (n > space) n = space;
+    for (size_t i = 0; i < n; i++) musicRing[(h + i) % MUSIC_QUEUE] = mono[i];
+    musicHead.store(h + n);
+    return n;
+}
+
+void stopMusic() { musicFlushReq = true; }
+
+uint32_t musicPlayedPos() { return musicTail.load(); }
+
+uint32_t lastMusicMs() { return musicMs; }
 
 uint8_t level() { return outLevel; }
 
