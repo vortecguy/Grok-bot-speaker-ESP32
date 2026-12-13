@@ -1,0 +1,7 @@
+# Home Assistant for the speakers' smart home commands (src/Home.*): its Tuya integration signs in with the
+# Smart Life app, so every device comes in without a Tuya cloud project's device limit. Needs deploy/storage first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: home-assistant
+resources:
+  - home-assistant.yaml
