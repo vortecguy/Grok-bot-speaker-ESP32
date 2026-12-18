@@ -3,12 +3,12 @@
 devices.yaml:
 
     accounts:
-      daniel: {}       # cookies in $ACCOUNTS_DIR/daniel.browser.json and daniel.cookies.txt (or daniel/...)
-      jamie:
+      alex: {}       # cookies in $ACCOUNTS_DIR/alex.browser.json and alex.cookies.txt (or alex/...)
+      robin:
         brand_account: "123456789012345678901"   # optional: a brand account's 21-digit id
     devices:
       - name: Kitchen
-        account: daniel
+        account: alex
         token_sha256: "<sha256 of the speaker's token, from tools/new_device.py>"
 
 Speakers are told apart by their token, never by name or address (every unit answers to grokbot.local).

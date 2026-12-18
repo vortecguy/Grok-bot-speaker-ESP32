@@ -37,9 +37,9 @@ async def fake_pcm(account, video_id, rate, offset_s):
 @pytest.fixture
 def client(tmp_path):
     s = Settings(config_path=tmp_path / "devices.yaml", accounts_dir=tmp_path, state_dir=tmp_path / "state")
-    s.accounts = {"daniel": Account("daniel"), "jamie": Account("jamie")}
-    s.devices = [Device("Kitchen", "daniel", hashlib.sha256(b"kitchen-token").hexdigest()),
-                 Device("Office", "jamie", hashlib.sha256(b"office-token").hexdigest())]
+    s.accounts = {"alex": Account("alex"), "robin": Account("robin")}
+    s.devices = [Device("Kitchen", "alex", hashlib.sha256(b"kitchen-token").hexdigest()),
+                 Device("Office", "robin", hashlib.sha256(b"office-token").hexdigest())]
     lib = FakeLibrary()
     c = TestClient(create_app(s, lib, fake_pcm))
     c.lib = lib
@@ -57,9 +57,9 @@ def test_token_required(client):
 
 def test_each_speaker_uses_its_own_account(client):
     r = client.post("/v1/play", json={"query": "anything", "kind": "song"}, headers=auth("Kitchen"))
-    assert r.status_code == 200 and "daniel's mix" in r.json()["result"]
+    assert r.status_code == 200 and "alex's mix" in r.json()["result"]
     client.post("/v1/play", json={"query": "anything", "kind": "liked"}, headers=auth("Office"))
-    assert client.lib.calls == [("daniel", "anything", "song"), ("jamie", "anything", "liked")]
+    assert client.lib.calls == [("alex", "anything", "song"), ("robin", "anything", "liked")]
 
 
 def test_not_found_is_spoken(client):
@@ -75,15 +75,15 @@ def test_stream_resume_and_next(client):
         body = b"".join(r.iter_bytes())
     # 3 queued tracks of 2 s, then one autoplay radio track
     assert len(body) == 4 * 2 * rate * 2
-    assert body.startswith(b"dani0000000")
+    assert body.startswith(b"alex0000000")
     # The speaker heard 2.8 s of that stream: the middle of track 1
     r = client.get("/v1/now?played=44800", headers=auth("Kitchen")).json()
-    assert r["title"] == "daniel song 1" and r["position_s"] == 1
+    assert r["title"] == "alex song 1" and r["position_s"] == 1
     r = client.post("/v1/control", json={"action": "next", "played": 44800}, headers=auth("Kitchen")).json()
-    assert r["result"] == "Now playing daniel song 2 by Band."
+    assert r["result"] == "Now playing alex song 2 by Band."
     with client.stream("GET", f"/v1/stream?rate={rate}", headers=auth("Kitchen")) as r:
         body = b"".join(r.iter_bytes())
-    assert body.startswith(b"dani0000002")
+    assert body.startswith(b"alex0000002")
 
 
 def test_resume_after_pause_starts_mid_track(client):
@@ -96,7 +96,7 @@ def test_resume_after_pause_starts_mid_track(client):
     with client.stream("GET", "/v1/stream?rate=16000", headers=auth("Office")) as r:
         body = b"".join(r.iter_bytes())
     # track 0 from 0.5 s (1.5 s left), tracks 1 and 2, and the radio track
-    assert body.startswith(b"jami0000000") and len(body) == int((1.5 + 2 + 2 + 2) * 16000) * 2
+    assert body.startswith(b"robi0000000") and len(body) == int((1.5 + 2 + 2 + 2) * 16000) * 2
 
 
 def test_stop(client):

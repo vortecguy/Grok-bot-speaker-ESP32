@@ -2,7 +2,7 @@
 """A new speaker token: paste the token into the speaker's settings page (Music token) and the hash into
 devices.yaml. Only the hash is stored on the cluster.
 
-    python3 tools/new_device.py Kitchen daniel
+    python3 tools/new_device.py Kitchen alex
 """
 
 import hashlib

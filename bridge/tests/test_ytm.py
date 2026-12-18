@@ -59,44 +59,44 @@ def lib():
 
 
 def test_song_plays_then_up_next(lib):
-    tracks, what, autoplay = lib.resolve("daniel", "hello adele", "song")
+    tracks, what, autoplay = lib.resolve("alex", "hello adele", "song")
     assert [t.video_id for t in tracks] == ["AAAAAAAAAAA", "BBBBBBBBBBB"]
     assert what == "Hello by Adele" and autoplay
     assert tracks[0].duration_s == 295.0 and tracks[1].duration_s == 286.0
 
 
 def test_radio(lib):
-    _, what, _ = lib.resolve("daniel", "hello", "radio")
+    _, what, _ = lib.resolve("alex", "hello", "radio")
     assert what.startswith("a radio station based on Hello")
     assert ("watch", "AAAAAAAAAAA", True) in lib.fake.calls
 
 
 def test_liked_skips_unavailable(lib):
-    tracks, what, _ = lib.resolve("daniel", "", "liked")
+    tracks, what, _ = lib.resolve("alex", "", "liked")
     assert [t.title for t in tracks] == ["Liked"] and what == "your liked songs"
 
 
 def test_own_playlist_first(lib):
-    tracks, what, _ = lib.resolve("daniel", "road trip", "playlist")
+    tracks, what, _ = lib.resolve("alex", "road trip", "playlist")
     assert what == "the playlist Road trip"
     assert ("playlist", "PLmine") in lib.fake.calls
 
 
 def test_album_artist_fills_in(lib):
-    tracks, what, _ = lib.resolve("daniel", "25", "album")
+    tracks, what, _ = lib.resolve("alex", "25", "album")
     assert tracks[0].artist == "Adele" and what == "the album 25 by Adele"
 
 
 def test_artist_uses_song_list(lib):
-    tracks, what, _ = lib.resolve("daniel", "adele", "artist")
+    tracks, what, _ = lib.resolve("alex", "adele", "artist")
     assert what == "songs by Adele" and tracks[0].title == "Drive"
 
 
 def test_not_found(lib):
     with pytest.raises(NotFound):
-        lib.resolve("daniel", "nothing", "song")
+        lib.resolve("alex", "nothing", "song")
     with pytest.raises(NotFound):
-        lib.resolve("daniel", "", "album")
+        lib.resolve("alex", "", "album")
 
 
 def test_rejects_bad_video_ids():

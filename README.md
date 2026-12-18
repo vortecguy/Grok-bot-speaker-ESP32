@@ -170,7 +170,7 @@ announce, `x` hang up.
 - **Spoken notices.** Messages the display edition showed on screen (sign-in problems, a reminder while offline)
   are only logged to serial; the light shows the state but doesn't say why.
 - **Drop-in with the speaker** hasn't been tested against a display unit yet.
-- **Music on the board.** Played on hardware (Little Girls Room): 32 kHz streams keep up with room to spare
+- **Music on the board.** Played on hardware: 32 kHz streams keep up with room to spare
   (62 KB/s needed, the 4 s queue stays full), skips and "Hey Grok" over music work. Each new song starts about
   7 s after the last, while the bridge fetches it; fetching the next song ahead would close that gap. Free internal
   RAM seemed to drop about 0.5 KB per conversation in one test; worth watching over a longer run.

@@ -8,10 +8,10 @@
 3. Close the private window WITHOUT signing out (signing out ends the session the cookies belong to).
 4. Paste the headers into this script:
 
-       pbpaste | python3 tools/make_account.py out/daniel        # macOS
-       python3 tools/make_account.py out/daniel < headers.txt
+       pbpaste | python3 tools/make_account.py out/alex        # macOS
+       python3 tools/make_account.py out/alex < headers.txt
 
-It writes out/daniel/browser.json (ytmusicapi) and out/daniel/cookies.txt (yt-dlp, Netscape format), readable by
+It writes out/alex/browser.json (ytmusicapi) and out/alex/cookies.txt (yt-dlp, Netscape format), readable by
 you only. Keep both in your password manager and load them into the cluster with deploy/talos/add-account.sh. Never commit them.
 """
 

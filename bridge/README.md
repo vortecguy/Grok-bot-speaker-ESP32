@@ -39,14 +39,14 @@ per speaker: when Grok talks over the music, the speaker drops the stream and pi
 
    ```sh
    pip install ytmusicapi
-   deploy/talos/add-account.sh daniel     # paste the request headers, Ctrl-D
+   deploy/talos/add-account.sh alex     # paste the request headers, Ctrl-D
    ```
 
 3. **Speakers.** For each speaker, make a token and add it to `deploy/talos/devices.yaml`
    (copy `devices.example.yaml`; the real file is git-ignored):
 
    ```sh
-   python3 bridge/tools/new_device.py Kitchen daniel
+   python3 bridge/tools/new_device.py Kitchen alex
    ```
 
 4. **Deploy.**

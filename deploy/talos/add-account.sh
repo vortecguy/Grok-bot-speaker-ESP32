@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Adds or refreshes one YouTube account's cookies in the ytm-accounts Secret.
 #
-#   ./add-account.sh daniel
+#   ./add-account.sh alex
 #
 # Paste the raw request headers from music.youtube.com when asked (see the README), then press Ctrl-D.
 # Needs python3 with ytmusicapi (pip install ytmusicapi) and kubectl pointed at the Talos cluster.

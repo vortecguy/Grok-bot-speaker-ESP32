@@ -19,7 +19,7 @@ def test_cookie_header_to_netscape():
 def test_account_files_flat_or_nested(tmp_path):
     from ytm_bridge.config import Settings
     s = Settings(accounts_dir=tmp_path)
-    assert s.browser_json("daniel") == tmp_path / "daniel.browser.json"
-    (tmp_path / "jamie").mkdir()
-    (tmp_path / "jamie" / "cookies.txt").write_text("x")
-    assert s.cookies_source("jamie") == tmp_path / "jamie" / "cookies.txt"
+    assert s.browser_json("alex") == tmp_path / "alex.browser.json"
+    (tmp_path / "robin").mkdir()
+    (tmp_path / "robin" / "cookies.txt").write_text("x")
+    assert s.cookies_source("robin") == tmp_path / "robin" / "cookies.txt"
