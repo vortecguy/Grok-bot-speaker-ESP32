@@ -27,6 +27,7 @@
 #include "Config.h"
 #include "Echo.h"
 #include "Expander.h"
+#include "Firmware.h"
 #include "Grok.h"
 #include "Home.h"
 #include "Intercom.h"
@@ -603,9 +604,12 @@ void setup() {
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn, &pMusicIntro, &pMusicUrl, &pMusicTok}) {
         wm.addParameter(p);
     }
-    const char* menu[] = {"param", "wifi", "info", "restart"};
-    wm.setMenu(menu, 4);
-    wm.setParamsPage(true);
+    wm.setParamsPage(true);  // before setMenu(): it sets a menu of its own
+    const char* menu[] = {"param", "wifi", "info", "custom", "restart"};
+    wm.setMenu(menu, 5);
+    wm.setCustomMenuHTML("<form action='/firmware' method='get'><button>Update firmware</button></form><br/>\n");
+    // WiFiManager makes a new web server each time its pages open: add the update page to each, ahead of its own.
+    wm.setWebServerCallback([] { firmware::addRoutes(*wm.server); });
     wm.setTitle("Grok Bot");
     wm.setSaveParamsCallback(onSaveParams);
     wm.setConfigPortalBlocking(false);
@@ -622,6 +626,7 @@ void setup() {
 
 void loop() {
     wm.process();
+    firmware::loop();
     // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,

@@ -11,3 +11,4 @@ BRIEF.md
 deploy/talos/devices.yaml
 __pycache__/
 .pytest_cache/
+/release/

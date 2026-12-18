@@ -1,6 +1,6 @@
 # Grok Bot Speaker ESP32
 
-**[User guide](docs/index.html)** · [Flyer and user guide (PDF)](docs/Grok-Bot-Speaker-flyer.pdf) · [Build and flash](#build-and-flash)
+**[User guide](docs/index.html)** · [Flyer and user guide (PDF)](docs/Grok-Bot-Speaker-flyer.pdf) · [Build and flash](#build-and-flash) · [Updating](#updating-over-wifi)
 
 A screenless "Hey Grok" smart speaker on the Waveshare **ESP32-S3-AUDIO-Board** (ESP32-S3R8, ES8311 speaker codec,
 ES7210 microphone ADC with two mics, 7 RGB LEDs, keys). A button to talk and a light take the place of the
@@ -89,6 +89,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
+| `src/Firmware.*`, `include/FirmwareHtml.h` | The update page (/firmware): checks the project site for a newer release, installs it or a picked file, refuses files that aren't this speaker's firmware |
 | `src/Music.*` | YouTube Music: the bridge calls behind Grok's music tools, and the task that streams raw PCM from the bridge into the music queue |
 | `bridge/` | The YouTube Music bridge (Python, FastAPI, ytmusicapi, yt-dlp, ffmpeg), its tests and image |
 | `deploy/talos/` | Kubernetes manifests for the bridge and its token server, and `add-account.sh` for each YouTube account's cookies |
@@ -98,6 +99,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `lib/` | TFLite Micro, ESP-NN, micro frontend (wake word), SpeexDSP 1.2.1 (echo cancelling); see `lib/README.md` |
 | `tools/intercom/peer.py` | A computer as another Grok Bot, for testing drop-in and announcements with one board |
 | `tools/wake/` | Wake word training (`gen_grok.sh` + the shared microWakeWord pipeline) |
+| `tools/make-release.sh` | Builds a release: `release/<version>/` for GitHub and `docs/firmware/` (latest.json and the update file) for the update page |
 | `tools/docs/make_images.py` | Draws the light and button diagrams in `docs/img` |
 | `test/host/` | `make -C test/host` builds and runs the iCalendar tests |
 
@@ -119,6 +121,26 @@ PlatformIO isn't installed globally; run it through uv:
 ```
 
 If the board doesn't appear for flashing, hold BOOT, press RESET, then let go of BOOT.
+
+## Updating over WiFi
+
+On the settings page's menu, **Update firmware** shows the speaker's version and checks the project site for a
+newer release. **Download and install** fetches it in the browser, checks its size and SHA-256, and uploads it; or
+pick `grokbot-speaker-<version>-update.bin` from a GitHub release yourself. Before it restarts into the new
+firmware, the speaker checks that the file is Grok Bot Speaker firmware for the ESP32-S3 and refuses anything else
+(the complete USB image, another chip's or another project's firmware), so a wrong file changes nothing. Settings,
+WiFi and saved facts are kept. While it installs, conversations and music stop and the light blinks blue.
+
+A release, from a clean tree with the version raised in `platformio.ini` (`GROKBOT_VERSION`):
+
+```sh
+tools/make-release.sh          # builds release/<version>/ and refreshes docs/firmware/
+git add platformio.ini docs/firmware && git commit -m "Grok Bot Speaker <version>" && git push
+gh release create v<version> --title "Grok Bot Speaker <version>" --notes-file notes.md --latest release/<version>/*
+```
+
+The release files: `grokbot-speaker-<version>-update.bin` (for the update page), `grokbot-speaker-<version>.bin`
+(the complete image for a new board, flashed once over USB at 0x0), the licences and `SHA256SUMS.txt`.
 
 Serial commands, for development: `t` talk, `p<text>` start a conversation with <text> as the first message, `m` log
 microphone, loopback, cancelled and suppressed levels with the echo canceller's time per frame, `c` chime, `v`/`V`
