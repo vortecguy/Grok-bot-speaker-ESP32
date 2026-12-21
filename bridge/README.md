@@ -13,6 +13,8 @@ speaker --(token)--> /v1/stream                       (yt-dlp -> ffmpeg -> raw P
 Each speaker has a token. The bridge maps the token to a speaker name and that speaker to an account in
 `devices.yaml`, so two speakers can share an account or use different ones. Queues and positions live in memory
 per speaker: when Grok talks over the music, the speaker drops the stream and picks it up where it left off.
+The next track starts downloading a minute before the current one has all been sent, and up to 30 s of it is kept
+ready (`ytm_bridge/prefetch.py`), so songs follow each other without the several seconds yt-dlp takes to start one.
 
 ## Before you start
 

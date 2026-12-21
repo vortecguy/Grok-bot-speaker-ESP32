@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from . import audio
 from .config import Device, Settings
 from .player import DeviceState, StreamSession, Track
+from .prefetch import Prefetch
 from .ytm import KINDS, Library, NotFound
 
 log = logging.getLogger("bridge")
@@ -33,6 +34,8 @@ log = logging.getLogger("bridge")
 RATES = (16000, 22050, 24000, 32000, 44100, 48000)
 MAX_FAILURES_IN_A_ROW = 3  # tracks that won't play before the stream gives up
 SHORT_BY_S = 8.0           # a track that ended this much early is retried from where it stopped (once)
+PREFETCH_LEAD_S = 60.0     # the next track starts this long before the current one has all been sent
+PREFETCH_MAX_S = 30.0      # and keeps at most this much of it until the stream gets there
 
 PLAYS = Counter("ytm_bridge_play_requests_total", "Play requests", ["device", "kind"])
 TRACKS = Counter("ytm_bridge_tracks_started_total", "Tracks started on a stream", ["device"])
@@ -160,6 +163,8 @@ def create_app(settings: Settings, library: Library, source: PcmSource | None = 
             with st.lock:
                 i, off = st.index, st.offset_s
             failures = 0
+            nxt: Prefetch | None = None  # the next track, started early (see prefetch.py)
+            nxt_at, nxt_id = -1, ""
             while True:
                 with st.lock:
                     if gen != st.generation:
@@ -189,13 +194,27 @@ def create_app(settings: Settings, library: Library, source: PcmSource | None = 
                     with st.lock:
                         session.begin_segment(i, off)
                     start = session.sent
+                    if nxt is not None and nxt_at == i and nxt_id == track.video_id and off == 0:
+                        source, nxt = nxt.chunks(), None
+                    else:
+                        source = pcm(dev.account, track.video_id, rate, off)
                     try:
-                        async with contextlib.aclosing(pcm(dev.account, track.video_id, rate, off)) as it:
+                        async with contextlib.aclosing(source) as it:
                             async for chunk in it:
                                 if gen != st.generation:
                                     return
                                 session.sent += len(chunk) // 2
                                 yield chunk
+                                if nxt is None and nxt_at <= i:
+                                    sent_s = off + (session.sent - start) / rate
+                                    if not track.duration_s or sent_s >= track.duration_s - PREFETCH_LEAD_S:
+                                        nxt_at = i + 1  # tried once per track, whether or not there is one
+                                        with st.lock:
+                                            following = st.current(i + 1) if gen == st.generation else None
+                                        if following is not None:
+                                            nxt_id = following.video_id
+                                            nxt = Prefetch(pcm(dev.account, nxt_id, rate, 0.0),
+                                                           int(PREFETCH_MAX_S * rate) * 2, audio.CHUNK)
                         failures = 0
                     except audio.TrackFailed as e:
                         TRACK_ERRORS.labels(dev.account).inc()
@@ -214,7 +233,12 @@ def create_app(settings: Settings, library: Library, source: PcmSource | None = 
                         continue
                     break
                 i, off = i + 1, 0.0
+                if nxt is not None and nxt_at != i:  # not for the track that comes now (a skip, or a failure)
+                    await nxt.close()
+                    nxt = None
         finally:
+            if nxt is not None:
+                await nxt.close()
             STREAMS.dec()
 
     @app.get("/v1/stream")

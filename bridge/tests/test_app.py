@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 
 import pytest
@@ -109,3 +110,29 @@ def test_stop(client):
 def test_bad_rate(client):
     client.post("/v1/play", json={"query": "x"}, headers=auth("Kitchen"))
     assert client.get("/v1/stream?rate=12345", headers=auth("Kitchen")).status_code == 400
+
+
+def test_next_track_starts_before_the_current_one_ends(tmp_path):
+    events = []
+
+    async def logged_pcm(account, video_id, rate, offset_s):
+        events.append(("start", video_id))
+        for _ in range(4):
+            yield video_id.encode().ljust(rate // 2 * 2, b"\0")  # 0.5 s
+            await asyncio.sleep(0)
+        events.append(("end", video_id))
+
+    s = Settings(config_path=tmp_path / "devices.yaml", accounts_dir=tmp_path, state_dir=tmp_path / "state")
+    s.accounts = {"alex": Account("alex")}
+    s.devices = [Device("Kitchen", "alex", hashlib.sha256(b"kitchen-token").hexdigest())]
+    c = TestClient(create_app(s, FakeLibrary(), logged_pcm))
+    c.post("/v1/play", json={"query": "x"}, headers=auth("Kitchen"))
+    with c.stream("GET", "/v1/stream?rate=16000", headers=auth("Kitchen")) as r:
+        body = b"".join(r.iter_bytes())
+    # the three tracks and the radio track, whole and in order
+    assert len(body) == 4 * 2 * 16000 * 2
+    ids = [body[k * 64000:k * 64000 + 11] for k in range(4)]
+    assert ids == [b"alex0000000", b"alex0000001", b"alex0000002", b"radio000000"]
+    # the second track's download began while the first was still being sent, and every track was started once
+    assert events.index(("start", "alex0000001")) < events.index(("end", "alex0000000"))
+    assert sorted(e[1] for e in events if e[0] == "start") == ["alex0000000", "alex0000001", "alex0000002", "radio000000"]
