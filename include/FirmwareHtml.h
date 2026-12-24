@@ -1,25 +1,37 @@
-// The firmware update page (src/Firmware.cpp). The device sends FIRMWARE_PAGE_A, a JSON object with its board,
-// version, the project site's firmware folder and the text every Grok Bot Speaker firmware carries, then
-// FIRMWARE_PAGE_B.
+// The firmware update page (src/Firmware.cpp). The device sends FIRMWARE_PAGE_A, a JSON object with its version,
+// the project site's firmware folder and the text every Grok Bot Speaker firmware carries, then FIRMWARE_PAGE_B.
+// The page reads /firmware/status for the slots and automatic updates, and sets them with POST /firmware/auto.
 #pragma once
 
 #include <pgmspace.h>
 
 static const char FIRMWARE_PAGE_A[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Grok Bot update</title>
+<title>Grok Bot Speaker update</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#0f1316;color:#e8edf0;font:15px/1.45 system-ui,sans-serif}
 main{max-width:560px;margin:0 auto;padding:20px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-input,button{font:inherit}button{font-weight:600;border:0;border-radius:8px;padding:12px;background:#f08a24;color:#fff}
+input,button,select{font:inherit}button{font-weight:600;border:0;border-radius:8px;padding:12px;background:#f08a24;color:#fff}
+select{background:#1b2328;color:#e8edf0;border:1px solid #26323a;border-radius:6px;padding:4px 6px}
 p{color:#94a2ab;margin:0}b{color:#e8edf0}a{color:#f08a24}code{color:#e8edf0;font-size:14px;word-break:break-all}
 .box{border:1px solid #26323a;border-radius:10px;padding:12px 14px;display:grid;gap:8px}
+label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 ul{margin:0;padding:0;list-style:none;display:grid;gap:8px;color:#94a2ab}li{display:grid;grid-template-columns:22px 1fr}
 li i{font-style:normal;font-weight:700}button:disabled{opacity:.5}li.yes i{color:#38c172}li.no i{color:#ff8a65}li.yes code{color:#38c172}
-#msg.bad{color:#ff8a65}</style></head><body><main>
+.bad{color:#ff8a65}.ok{color:#38c172}</style></head><body><main>
 <h1>Update firmware</h1><script>const B=)HTML";
 
 static const char FIRMWARE_PAGE_B[] PROGMEM = R"HTML(</script>
 <p id="dev"></p>
+<p id="trial" hidden></p>
+<div class="box">
+<p><b>Automatic updates</b></p>
+<label><input id="aon" type="checkbox"> Install new releases by itself</label>
+<label>Check every day at <select id="ahour"></select> and once after it starts</label>
+<p>It installs only when nothing is going on: no conversation, music, call or alarm. If a new version doesn't
+work, the speaker goes back to this one by itself and doesn't try that version again.</p>
+<button id="acheck" type="button">Check now</button>
+<p id="astat" role="status"></p>
+</div>
 <div class="box">
 <p><b>The file for this speaker:</b> <code>grokbot-speaker-&lt;version&gt;-update.bin</code></p>
 <p>A release has several files. Pick the one with the check mark:</p>
@@ -30,14 +42,13 @@ static const char FIRMWARE_PAGE_B[] PROGMEM = R"HTML(</script>
 </div>
 <form id="f"><input id="file" type="file" accept=".bin" required> <button>Upload</button></form>
 <p id="msg" role="status"></p>
-<p>The speaker stops talking and playing while it updates. Keep it powered until it restarts (about a minute in
-all). Settings, WiFi and what Grok remembers are kept.</p>
+<p>Grok and the music stop while it updates. Keep it powered until it restarts (about a minute in all).
+Settings, WiFi and what Grok remembers are kept.</p>
 <p><a href="/">Back to the menu</a></p>
 </main><script>
 const $=id=>document.getElementById(id)
-$("dev").innerHTML="This speaker: <b></b> running Grok Bot <b></b>"
-$("dev").children[0].textContent=B.board;$("dev").children[1].textContent="v"+B.version
-// Every file in a release: [use it here?, name, what it is]
+$("dev").innerHTML="This speaker: <b></b> running Grok Bot Speaker <b></b>"
+$("dev").children[1].textContent="v"+B.version
 const FILES=[
   [1,"grokbot-speaker-<version>-update.bin","Use this one: updates this speaker over WiFi, on this page."],
   [0,"grokbot-speaker-<version>.bin","The complete image for a new board, flashed once over USB at address 0x0. It won't install here."],
@@ -47,11 +58,36 @@ for(const [ok,name,what] of FILES){
   li.innerHTML="<i></i><span><code></code><br></span>"
   li.querySelector("i").textContent=ok?"✓":"✗";li.querySelector("code").textContent=name
   li.querySelector("span").append(what);$("files").append(li)}
+for(let h=-1;h<24;h++){const o=document.createElement("option");o.value=h
+  o.textContent=h<0?"(no daily check)":(h%12||12)+":00 "+(h<12?"AM":"PM");$("ahour").append(o)}
+// Automatic updates: what the device says about them, refreshed while a check or an install runs.
+const RES={up_to_date:"Up to date",installed:"Installed",restarting:"Restarting to install",skipped:"Skipped",
+  feed_error:"Couldn't check",download_error:"Couldn't install",went_back:"Went back to the previous version"}
+function ago(s){return s<90?"just now":s<5400?Math.round(s/60)+" minutes ago":s<129600?Math.round(s/3600)+" hours ago":Math.round(s/86400)+" days ago"}
+let poll=0
+function show(s){
+  $("dev").children[0].textContent=s.board+" (slot "+s.slot+")"
+  $("aon").checked=s.auto;$("ahour").value=s.hour
+  if(s.trial){$("trial").hidden=false;$("trial").textContent="This version is on trial: it keeps itself once it has been online for 2 minutes, or goes back to the previous one after 10 minutes."}
+  else if(s.wentBack){$("trial").hidden=false;$("trial").className="bad";$("trial").textContent="The last update didn't work, so the speaker went back to this version."}
+  let t=""
+  if(s.installing!==undefined)t="Installing: "+s.installing+"%"
+  else if(s.waiting)t="v"+s.waiting+" is out: it installs as soon as nothing is going on."
+  else if(s.checking)t="Checking…"
+  else if(s.result)t=(RES[s.result]||s.result)+(s.detail?": "+s.detail:"")+(s.ago!==undefined?" ("+ago(s.ago)+")":"")
+  $("astat").textContent=t;$("astat").className=/error|went_back/.test(s.result||"")&&!s.checking?"bad":""
+  clearTimeout(poll);if(s.checking||s.waiting||s.installing!==undefined)poll=setTimeout(status,3000)}
+function status(){fetch("/firmware/status",{cache:"no-store"}).then(r=>r.json()).then(show).catch(()=>{poll=setTimeout(status,5000)})}
+function setAuto(q){fetch("/firmware/auto?"+q,{method:"POST"}).then(r=>r.json()).then(show).catch(()=>say("The speaker didn't answer.",1))}
+$("aon").onchange=()=>setAuto("auto="+($("aon").checked?1:0))
+$("ahour").onchange=()=>setAuto("hour="+$("ahour").value)
+$("acheck").onclick=()=>setAuto("check=1")
+status()
 // Versions such as 0.2.0-beta5 compare as [0,2,0,5]; a final 0.2.0 comes after all of its betas.
 function ver(v){const m=/^(\d+)\.(\d+)\.(\d+)(?:-\D*(\d+))?/.exec(v)||[];return [+m[1]||0,+m[2]||0,+m[3]||0,m[4]===undefined?1e9:+m[4]]}
 function cmp(a,b){a=ver(a);b=ver(b);for(let i=0;i<4;i++)if(a[i]!=b[i])return a[i]-b[i];return 0}
-// The newest release, as published on the project site with the update file beside it (GitHub's own downloads
-// can't be fetched by a web page; GitHub Pages allows it). The query keeps caches out.
+// The newest release, as published on the project site with the app file beside it (GitHub's own downloads can't
+// be fetched by a web page; GitHub Pages allows it). The query keeps caches out.
 let NEW=null
 fetch(B.feed+"latest.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.json()).then(j=>{
   const tag=String(j.version||""),f=j.esp32s3,l=$("latest")
@@ -70,12 +106,13 @@ fetch(B.feed+"latest.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.json()).t
 // carries the text every Grok Bot Speaker firmware has. The device checks the same.
 function has(d,s){const t=new TextEncoder().encode(s);outer:for(let i=d.indexOf(t[0]);i>=0&&i<=d.length-t.length;i=d.indexOf(t[0],i+1)){for(let j=1;j<t.length;j++)if(d[i+j]!=t[j])continue outer;return true}return false}
 function problem(d){
-  if(d.length<36||d[0]!=0xe9)return"This isn't a firmware file. Download grokbot-speaker-<version>-update.bin from GitHub."
+  const use=" Use grokbot-speaker-<version>-update.bin from GitHub."
+  if(d.length<36||d[0]!=0xe9)return"This isn't a firmware file."+use
   const app=d[32]==0x32&&d[33]==0x54&&d[34]==0xcd&&d[35]==0xab,chip=d[12]|d[13]<<8
-  if(!app&&chip==9)return"This is the complete image for the first install over USB. For an update here, use grokbot-speaker-<version>-update.bin."
-  if(!app)return"This isn't a firmware file. Download grokbot-speaker-<version>-update.bin from GitHub."
+  if(!app&&chip==9)return"This is the complete image for the first install over USB."+use
+  if(!app)return"This isn't a firmware file."+use
   if(chip!=9)return"This firmware is for a different chip, not this speaker's ESP32-S3."
-  if(!has(d,B.id))return"This is firmware for something else, not a Grok Bot Speaker."
+  if(!has(d,B.id))return"This is firmware for something else, not Grok Bot Speaker."
   return""}
 // SHA-256 of the downloaded file, checked against the published one: the page is served over plain http, where
 // the browser's own crypto is not available.
@@ -97,12 +134,12 @@ function say(t,bad){const m=$("msg");m.className=bad?"bad":"";m.textContent=t}
 function busy(on){$("auto").disabled=on;$("f").querySelector("button").disabled=on}
 // After the upload the speaker restarts: wait until it answers again, then reload to show the new version.
 function back(){let n=0;const t=setInterval(()=>{if(++n>40){clearInterval(t);say("The speaker hasn't come back yet. Reload this page in a minute.",1);return}
-  fetch("/firmware",{cache:"no-store"}).then(r=>{if(r.ok&&n>3){clearInterval(t);location.reload()}}).catch(()=>{})},3000)}
+  fetch("/firmware/status",{cache:"no-store"}).then(r=>{if(r.ok&&n>3){clearInterval(t);location.reload()}}).catch(()=>{})},3000)}
 async function upload(blob,name){
   const p=problem(new Uint8Array(await blob.arrayBuffer()))
   if(p){say(p,1);busy(false);return}
   const fd=new FormData();fd.append("firmware",blob,name||"firmware.bin")
-  const x=new XMLHttpRequest();x.open("POST","/firmware")
+  const x=new XMLHttpRequest();x.open("POST","/firmware?size="+blob.size)
   x.upload.onprogress=p=>say("Installing: uploading to the speaker "+Math.round(p.loaded*100/p.total)+"%")
   x.onload=()=>{if(x.status==200){say("Installed. The speaker is restarting; this page reloads when it's back.");back()}else{say("Update failed: "+x.responseText+" Nothing was changed.",1);busy(false)}}
   x.onerror=()=>{say("Upload interrupted. Nothing was changed.",1);busy(false)};x.send(fd)}

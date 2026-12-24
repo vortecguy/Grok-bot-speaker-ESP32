@@ -52,6 +52,8 @@ Status: **0.1.0, running on the board** (December 2026).
 | Reminders | "Remind me at 3 pm tomorrow to call the plumber" / "in 20 minutes". Kept in NVS; Grok announces them when due. |
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
 | Smart home | **Home Assistant:** its address and a long-lived token on the settings page; Grok's `home_assistant` tool sends the request to HA's conversation API (Assist), which controls the devices exposed to it. Smart Life / Tuya devices come in through HA's Tuya integration (Smart Life QR login, no device limit). The direct Tuya cloud connection was removed in 0.2.1: Tuya's cloud projects allow only 10 devices; the update erases any Tuya keys a speaker still holds. |
+| Sleep mode | The hours you sleep, on the settings page (e.g. 22:00 to 7:00), or "I'm going to bed" (Grok's `sleep_mode` tool; "until 6:30" sets the end). Meanwhile no meeting alerts and no update announcements (they wait until it ends) and the light stays off; timers and reminders still ring. "Good morning" or a tap ends it (`src/Sleep.*`). |
+| About itself | "What version are you running?", "how much memory is free?": Grok's `device_info` tool reads the board, firmware version and update slot, WiFi signal, free memory, uptime and why it last restarted. |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
 | Location | "Your town" on the settings page (e.g. Dallas, Texas) is given to Grok in every conversation, for weather and local questions. |
 | Memory | Each conversation with xAI starts from nothing, so the device keeps what should carry over (`src/Memory.*`, LittleFS on the `spiffs` partition). **Facts:** "remember that my dog is called Biscuit", or anything lasting you mention; Grok saves a short note with its `remember` tool and is given the notes at the start of every conversation (up to 40). "What do you remember about me?", "forget that". **The last conversation:** its transcript is kept, and read by Grok only when you ask to continue it ("let's continue our last conversation"). "Erase what Grok remembers" on the settings page deletes both. |
@@ -88,7 +90,9 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Notices.*` | Spoken reasons for failures, recorded once in Grok's voice and kept in LittleFS |
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
 | `src/Home.*` | Home Assistant conversation API client |
-| `src/Firmware.*`, `include/FirmwareHtml.h` | The update page (/firmware): checks the project site for a newer release, installs it or a picked file, refuses files that aren't this speaker's firmware |
+| `src/Firmware.*`, `include/FirmwareHtml.h` | The update page (/firmware): checks the project site for a newer release, installs it or a picked file, refuses files that aren't this speaker's firmware; automatic updates, the trial and rollback, the update announcements |
+| `src/Sleep.*` | Sleep mode: the nightly hours and "I'm going to bed" |
+| `src/NetLock.h` | One background HTTPS request at a time (calendar, key check, update check) |
 | `src/Music.*` | YouTube Music: the bridge calls behind Grok's music tools, and the task that streams raw PCM from the bridge into the music queue |
 | `bridge/` | The YouTube Music bridge (Python, FastAPI, ytmusicapi, yt-dlp, ffmpeg), its tests and image |
 | `deploy/talos/` | Kubernetes manifests for the bridge and its token server, and `add-account.sh` for each YouTube account's cookies |
@@ -98,7 +102,9 @@ Status: **0.1.0, running on the board** (December 2026).
 | `lib/` | TFLite Micro, ESP-NN, micro frontend (wake word), SpeexDSP 1.2.1 (echo cancelling); see `lib/README.md` |
 | `tools/intercom/peer.py` | A computer as another Grok Bot, for testing drop-in and announcements with one board |
 | `tools/wake/` | Wake word training (`gen_grok.sh` + the shared microWakeWord pipeline) |
-| `tools/make-release.sh` | Builds a release: `release/<version>/` for GitHub and `docs/firmware/` (latest.json and the update file) for the update page |
+| `tools/make-release.sh`, `tools/make-site.sh` | Build a release: `release/<version>/` for GitHub, and `site/` (the guide plus `firmware/latest.json` and the update file) for GitHub Pages |
+| `.github/workflows/firmware.yml` | Builds every push; a `v*` tag publishes the release and deploys the site |
+| `docs/releases/` | Each release's notes |
 | `tools/docs/make_images.py` | Draws the light and button diagrams in `docs/img` |
 | `test/host/` | `make -C test/host` builds and runs the iCalendar tests |
 
@@ -130,20 +136,34 @@ firmware, the speaker checks that the file is Grok Bot Speaker firmware for the 
 (the complete USB image, another chip's or another project's firmware), so a wrong file changes nothing. Settings,
 WiFi and saved facts are kept. While it installs, conversations and music stop and the light blinks blue.
 
-A release, from a clean tree with the version raised in `platformio.ini` (`GROKBOT_VERSION`):
+**Automatic updates**, off until turned on on the same page: a check once after starting (90 s in) and once a day at
+the hour picked. A newer version is installed only when the speaker is idle (no conversation, music, timer, call or
+announcement): it restarts and downloads the update early in the next start, while nothing else runs.
+
+**Rollback.** A new version starts on trial: once it has been online for 2 minutes it keeps itself; if it hasn't
+within 10 minutes, or it keeps crashing, the bootloader goes back to the version before. A version that went back is
+never installed automatically again (it can still be installed by hand).
+
+**Announcements.** "I'm updating my software…" when an install starts, "My software update is finished." once the
+new version has kept itself, and a spoken reason when an update didn't install or went back. None play in sleep mode:
+the starting one is skipped and the others wait until it ends. They are recorded notices (`src/Notices.*`).
+
+A release: raise `GROKBOT_VERSION` in `platformio.ini`, write `docs/releases/v<version>.md`, commit and push, then
 
 ```sh
-tools/make-release.sh          # builds release/<version>/ and refreshes docs/firmware/
-git add platformio.ini docs/firmware && git commit -m "Grok Bot Speaker <version>" && git push
-gh release create v<version> --title "Grok Bot Speaker <version>" --notes-file notes.md --latest release/<version>/*
+git tag v<version> && git push origin v<version>
 ```
+
+The workflow builds the files with `tools/make-release.sh`, publishes the GitHub release with those notes, then
+deploys the site to GitHub Pages (Settings, Pages, source "GitHub Actions"), so the speakers see a version only once
+its release exists. `tools/make-release.sh` also runs locally.
 
 The release files: `grokbot-speaker-<version>-update.bin` (for the update page), `grokbot-speaker-<version>.bin`
 (the complete image for a new board, flashed once over USB at 0x0), the licences and `SHA256SUMS.txt`.
 
 Serial commands, for development: `t` talk, `p<text>` start a conversation with <text> as the first message, `m` log
 microphone, loopback, cancelled and suppressed levels with the echo canceller's time per frame, `c` chime, `v`/`V`
-volume, `u` mute, `r` codec register dump; intercom `h<code>` house code until restart, `d<name>` drop in, `a`
+volume, `u` mute, `r` codec register dump, `n<number>` speak a notice; intercom `h<code>` house code until restart, `d<name>` drop in, `a`
 announce, `x` hang up.
 
 ## Found on the hardware

@@ -36,7 +36,9 @@
 #include "Memory.h"
 #include "Notices.h"
 #include "Music.h"
+#include "NetLock.h"
 #include "RootCAs.h"
+#include "Sleep.h"
 #include "Wake.h"
 
 // 16 KB for loop(): TLS for the key check needs it.
@@ -86,6 +88,12 @@ WiFiManagerParameter pCalIntro(
 WiFiManagerParameter pCal("cal", "Calendar secret iCal address (blank keeps the saved one; - removes it)", "", 300,
                           "type='password'");
 WiFiManagerParameter pLead("lead", "Announce meetings this many minutes before (0 = off)", "", 2);
+WiFiManagerParameter pSleepIntro(
+    "<hr><p><b>Sleep mode:</b> the hours you sleep. Meanwhile the speaker keeps quiet (no meeting alerts or update "
+    "announcements, the light off); timers and reminders still ring. Say <i>I'm going to bed</i> to start it early "
+    "and <i>good morning</i> (or tap the button) to end it. Leave both blank for none.</p>");
+WiFiManagerParameter pSleepFrom("slpfrom", "Sleep from (e.g. 22:00)", "", 5);
+WiFiManagerParameter pSleepTo("slpto", "Until (e.g. 7:00)", "", 5);
 WiFiManagerParameter pHaIntro(
     "<hr><p><b>Smart home (Home Assistant):</b> the address you open Home Assistant at, and a long-lived access "
     "token (your Home Assistant profile, <i>Security</i> tab, <i>Create token</i>). Grok controls the devices "
@@ -133,6 +141,8 @@ void fillParams() {
     setNum(pH24, config.use24h);
     pCal.setValue("", pCal.getValueLength());  // secrets are never echoed into the page
     setNum(pLead, config.meetingLeadMin);
+    pSleepFrom.setValue(sleepmode::timeText(config.sleepFrom).c_str(), pSleepFrom.getValueLength());
+    pSleepTo.setValue(sleepmode::timeText(config.sleepTo).c_str(), pSleepTo.getValueLength());
     pHaUrl.setValue(config.haUrl.c_str(), pHaUrl.getValueLength());
     pMusicUrl.setValue(config.musicUrl.c_str(), pMusicUrl.getValueLength());
     pMusicTok.setValue("", pMusicTok.getValueLength());
@@ -247,6 +257,14 @@ void onSaveParams() {
     if (cal == "-") config.calendarUrl = "";
     else if (cal.length()) config.calendarUrl = cal;
     config.meetingLeadMin = clampInt(pLead.getValue(), 0, 60, config.meetingLeadMin);
+    // Both times, or neither: blank (or unreadable) clears them.
+    {
+        const int from = sleepmode::parseTime(pSleepFrom.getValue()), to = sleepmode::parseTime(pSleepTo.getValue());
+        const bool both = from >= 0 && to >= 0 && from != to;
+        config.sleepFrom = both ? from : -1;
+        config.sleepTo = both ? to : -1;
+        sleepmode::configure(config.sleepFrom, config.sleepTo);
+    }
     String haUrl = pHaUrl.getValue();
     haUrl.trim();
     config.haUrl = haUrl;
@@ -292,6 +310,7 @@ void onSaveParams() {
 
 // Asks xAI about the key (GET /v1/api-key): the "signed in" check.
 KeyState checkKey(const String& key) {
+    net::Guard g;  // one background HTTPS request at a time
     WiFiClientSecure tls;
     tls.setCACert(ROOT_CAS);
     HTTPClient http;
@@ -446,6 +465,7 @@ void onTap() {
     if (intercom::call() != intercom::Call::None) return intercom::hangUp();
     const intercom::Rec r = intercom::recording();
     if (r == intercom::Rec::Waiting || r == intercom::Rec::Recording) return intercom::stopRecording();
+    if (sleepmode::asleep()) sleepmode::stop();  // a tap ends sleep mode, and goes on as a tap
     if (!ready()) return sayWhyNotReady();
     if (!grok::active()) assistant::dismiss();  // clears a leftover alert
     if (grok::state() == grok::State::Speaking) grok::interrupt();
@@ -493,8 +513,10 @@ void changeVolume(int8_t step) {
 void updateLight() {
     using light::State;
     if (wm.getConfigPortalActive() && (portalByUser || WiFi.status() != WL_CONNECTED)) return light::show(State::Setup);
-    if (!online || WiFi.status() != WL_CONNECTED) return light::show(State::Error);
-    if (!config.hasKey() || keyState == KeyState::Rejected) return light::show(State::Error);
+    // Sleep mode: no red light for an error or the muted microphone; the rest shows as usual.
+    const bool sleeping = sleepmode::asleep();
+    if (!online || WiFi.status() != WL_CONNECTED) return light::show(sleeping ? State::Idle : State::Error);
+    if (!config.hasKey() || keyState == KeyState::Rejected) return light::show(sleeping ? State::Idle : State::Error);
     if (assistant::ringing() || intercom::playingAnnouncement()) return light::show(State::Alert);
     const intercom::Call call = intercom::call();
     if (call == intercom::Call::Live) return light::show(State::DropIn);
@@ -506,7 +528,7 @@ void updateLight() {
         case intercom::Rec::Sending: return light::show(State::Thinking);
         default: break;
     }
-    if (config.muted) return light::show(State::Muted);
+    if (config.muted) return light::show(sleeping ? State::Idle : State::Muted);
     switch (grok::state()) {
         case grok::State::Connecting:  // the microphone is already capturing: show it as listening
         case grok::State::Listening: return light::show(State::Listening, wake::level());
@@ -531,6 +553,81 @@ void* tlsCalloc(size_t n, size_t size) {
 }
 void tlsFree(void* p) { heap_caps_free(p); }
 
+// While firmware installs: the light blinks blue (the setup colour) and the serial log says what is happening.
+void showUpdate(const char* title, const char* line) {
+    Serial.printf("[update] %s: %s\n", title, line);
+    light::show(light::State::Setup);
+}
+
+// What the speaker says about an update (never in sleep mode: src/Firmware.h holds it back until then).
+bool announceUpdate(firmware::Event e, const String& version) {
+    using notices::Id;
+    switch (e) {
+        case firmware::Event::Starting: {
+            // Said in full before the restart; a chime until the notice has been recorded.
+            if (notices::recorded(Id::UpdateStarting)) notices::say(Id::UpdateStarting);
+            else audio::chime(audio::Chime::Attention);
+            const uint32_t t0 = millis();
+            delay(100);
+            while (audio::playing() && millis() - t0 < 10000) delay(50);
+            return true;
+        }
+        case firmware::Event::Done:
+            // The recorded notice, not a live Grok turn: asked to say a set line, Grok sometimes says something
+            // else. The version is in the log and on the update page, and Grok can tell it (device_info).
+            if (!notices::recorded(Id::UpdateDone)) return false;
+            notices::say(Id::UpdateDone);
+            return true;
+        case firmware::Event::Failed:
+        case firmware::Event::WentBack: {
+            const Id id = e == firmware::Event::Failed ? Id::UpdateFailed : Id::WentBack;
+            if (!notices::recorded(id)) return false;
+            notices::say(id);
+            return true;
+        }
+    }
+    return true;
+}
+
+const char* resetReason() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_SW: return "a software restart (an update, a settings change or the Restart button)";
+        case ESP_RST_PANIC: return "a crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "a watchdog (something hung)";
+        case ESP_RST_BROWNOUT: return "a power dip (brownout)";
+        case ESP_RST_EXT: return "the reset button";
+        default: return "another cause";
+    }
+}
+
+// Grok's device_info tool: the hardware, the firmware and how the speaker is doing. No keys or tokens.
+String deviceInfo() {
+    String s = "Hardware: Waveshare ESP32-S3-AUDIO-Board, with an ";
+    s += ESP.getChipModel();
+    s += " chip (two cores at " + String(ESP.getCpuFreqMHz()) +
+         " MHz), " + String(ESP.getFlashChipSize() / 1048576) + " MB of flash and " +
+         String((ESP.getPsramSize() + 524288) / 1048576) + " MB of PSRAM; an ES8311 codec driving the speaker, an ES7210 with "
+         "two microphones, a ring of 7 RGB LEDs, a talk button and two volume keys. ";
+    s += "Memory free: " + String(ESP.getFreePsram() / 1024) + " KB of PSRAM, " +
+         String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB of internal RAM. ";
+    s += firmware::summary() + " ";
+    const uint32_t up = millis() / 1000;
+    s += "Up for " + String(up / 86400) + " days " + String(up / 3600 % 24) + " hours " + String(up / 60 % 60) +
+         " minutes; it last started after " + resetReason() + ". ";
+    if (WiFi.status() == WL_CONNECTED)
+        s += "WiFi: " + WiFi.SSID() + ", signal " + String(WiFi.RSSI()) + " dBm, address " + WiFi.localIP().toString() +
+             " (http://" + hostName() + ".local/ for the settings page). ";
+    else
+        s += "WiFi: not connected. ";
+    s += "Name: " + deviceName() + ". Volume " + String(config.volume) + " percent; microphone " +
+         (config.muted ? "muted" : "on") + "; wake word " + (config.wakeWord ? "on" : "off") + ". ";
+    s += sleepmode::describe();
+    return s;
+}
+
 void setup() {
     mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
     Serial.begin(115200);
@@ -542,6 +639,9 @@ void setup() {
     light::begin();
 
     config.load();
+    sleepmode::configure(config.sleepFrom, config.sleepTo);
+    // An automatic update restarted for this: install it now, before the rest takes its memory (restarts into it).
+    firmware::installPending(showUpdate);
     audio::setVolume(config.volume);
     Serial.printf("[audio] %s\n", audio::begin() ? "ok" : "codec not answering");
     Serial.printf("[wake] %s\n", wake::begin() ? "ready" : "model not available (tap the button to talk)");
@@ -551,6 +651,8 @@ void setup() {
     memory::begin();
     assistant::begin();
     assistant::setSpeaker(alarmSpeak);
+    assistant::setDeviceInfo(deviceInfo);
+    firmware::setAnnounce(announceUpdate);
     calendar::begin();
     calendar::setUrl(config.calendarUrl);
     intercom::begin();
@@ -575,7 +677,7 @@ void setup() {
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
-                                    &pSearch, &pBarge, &pVol, &pLocation, &pForget, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pHaIntro, &pHaUrl,
+                                    &pSearch, &pBarge, &pVol, &pLocation, &pForget, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pSleepIntro, &pSleepFrom, &pSleepTo, &pHaIntro, &pHaUrl,
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn, &pMusicIntro, &pMusicUrl, &pMusicTok}) {
         wm.addParameter(p);
     }
@@ -584,7 +686,7 @@ void setup() {
     wm.setMenu(menu, 5);
     wm.setCustomMenuHTML("<form action='/firmware' method='get'><button>Update firmware</button></form><br/>\n");
     // WiFiManager makes a new web server each time its pages open: add the update page to each, ahead of its own.
-    wm.setWebServerCallback([] { firmware::addRoutes(*wm.server); });
+    wm.setWebServerCallback([] { firmware::addRoutes(*wm.server, showUpdate); });
     wm.setTitle("Grok Bot");
     wm.setSaveParamsCallback(onSaveParams);
     wm.setConfigPortalBlocking(false);
@@ -601,7 +703,6 @@ void setup() {
 
 void loop() {
     wm.process();
-    firmware::loop();
     // Development, on the serial port: "t" starts a conversation, as a tap on the button does; "p<text>" and a
     // newline starts one with <text> as the user's first message (tests the tools without speaking).
     // Intercom: "h<code>" sets a house code until restart, "d<name>" drops in, "a" records an announcement,
@@ -657,7 +758,7 @@ void loop() {
     // The hotspot opened by itself (saved WiFi slow to join) closes once WiFi is back.
     if (wm.getConfigPortalActive() && !portalByUser && WiFi.status() == WL_CONNECTED) {
         wm.stopConfigPortal();
-        }
+    }
     if (!wm.getConfigPortalActive()) portalByUser = false;
     keepWifi();
     if (!online && WiFi.status() == WL_CONNECTED && !wm.getConfigPortalActive()) onConnected();
@@ -665,10 +766,31 @@ void loop() {
         online = false;
         grok::end();
     }
-    if (keyCheckPending && online) {
-        keyCheckPending = false;
-        keyState = checkKey(config.apiKey);
+    // The "signed in" check, in a task of its own: it waits its turn for HTTPS behind the calendar and the firmware
+    // check, and the button, light and settings page would stand still meanwhile.
+    {
+        static volatile bool checking = false, done = false;
+        static volatile KeyState result = KeyState::Unknown;
+        static String key;
+        if (keyCheckPending && online && !checking) {
+            keyCheckPending = false;
+            checking = true;
+            key = config.apiKey;
+            auto run = [](void*) {
+                result = checkKey(key);
+                done = true;
+                vTaskDelete(nullptr);
+            };
+            if (xTaskCreatePinnedToCore(run, "keycheck", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+                result = checkKey(key);
+                done = true;
+            }
         }
+        if (done) {
+            done = checking = false;
+            keyState = result;
+        }
+    }
 
     handleButton();
     notices::sayFault(grok::takeFault());  // a conversation failed: say why
@@ -710,5 +832,10 @@ void loop() {
             assistant::ringFor(shown);
         }
     }
-    updateLight();
+    // Firmware updates: a new version keeps itself once it has been online for a while; an automatic update
+    // installs only when nothing is going on.
+    firmware::loop(online, online && !grok::active() && !music::active() && !intercomBusy() && !assistant::ringing() &&
+                               !audio::playing() && !wm.getConfigPortalActive() && !wakeWaiting,
+                   sleepmode::asleep(), showUpdate);
+    if (!firmware::updating()) updateLight();
 }

@@ -29,6 +29,10 @@ const char* const TEXT[N] = {
     "xAI is getting too many requests. Try again in a minute.",
     "xAI returned an error. Try again in a minute.",
     "The microphone is off. Double-tap the button to turn it on.",
+    "I'm updating my software. I'll be back in about a minute.",
+    "My software update is finished.",
+    "The software update didn't install. I'm still on the previous version.",
+    "The new software didn't work, so I went back to the previous version.",
 };
 
 const char INSTRUCTIONS[] =
@@ -177,6 +181,8 @@ void loop(bool canRecord, const String& apiKey, const String& voice) {
 }
 
 void say(Id id) { play(id, true); }
+
+bool recorded(Id id) { return (size_t)id < N && (have & (1u << (size_t)id)); }
 
 void sayFault(grok::Fault f) {  // the error tone has already played
     switch (f) {

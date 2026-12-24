@@ -26,6 +26,8 @@ void Config::load() {
     if (p.isKey("mustok")) musicToken = p.getString("mustok", musicToken);
     allowDropIn = p.getBool("dropin", allowDropIn);
     meetingLeadMin = p.getUChar("lead", meetingLeadMin);
+    sleepFrom = p.getShort("slpfrom", sleepFrom);
+    sleepTo = p.getShort("slpto", sleepTo);
     use24h = p.getBool("h24", use24h);
     volume = p.getUChar("vol", volume);
     // "follow2": the default went from 8 to 16 s, so a stored 8 under the old key is not carried over.
@@ -71,6 +73,8 @@ void Config::save() const {
     p.putString("haurl", haUrl);
     p.putString("hatok", haToken);
     p.putUChar("lead", meetingLeadMin);
+    p.putShort("slpfrom", sleepFrom);
+    p.putShort("slpto", sleepTo);
     p.putString("devname", deviceName);
     p.putString("house", houseCode);
     p.putBool("dropin", allowDropIn);

@@ -16,6 +16,7 @@
 #include "Intercom.h"
 #include "Memory.h"
 #include "Music.h"
+#include "Sleep.h"
 
 namespace assistant {
 namespace {
@@ -51,6 +52,7 @@ int ringsSinceSay = 0;
 bool sayNext = false;  // the next turn of the alarm is spoken, not beeped
 String ringSay;        // what Grok says: "Your eggs timer is done." ("" = beeps only)
 bool (*speaker)(const String& prompt) = nullptr;
+String (*deviceInfo)() = nullptr;
 
 void startRinging(uint32_t ms, const String& say) {  // with the lock held
     if (!isRinging) {
@@ -317,6 +319,8 @@ String functionsJson() {
 {"type":"function","name":"list_reminders","description":"List the reminders that are set.","parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"cancel_reminder","description":"Remove a reminder by a word from its text, or all with 'all'.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
 {"type":"function","name":"get_calendar","description":"Read the user's calendar (meetings and events) from the start of today.","parameters":{"type":"object","properties":{"days":{"type":"integer","description":"How many days, 1 (today) to 7"}}}},
+{"type":"function","name":"sleep_mode","description":"Sleep mode keeps the device quiet while the user sleeps: no meeting alerts or update announcements, and the light stays off; timers and reminders still ring. Call it with action 'start' when the user says they are going to bed or to sleep, or says good night; 'stop' when they say good morning or that they are up; 'status' to check it.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["start","stop","status"]},"until":{"type":"string","description":"For start, when to wake, as HH:MM (24-hour), if the user said; otherwise leave it out"}},"required":["action"]}},
+{"type":"function","name":"device_info","description":"This speaker's hardware and firmware: the board and chip, memory, the firmware version and updates, WiFi, uptime and settings. Call it when the user asks about the device itself.","parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"end_conversation","description":"End the conversation and stop listening. Call it when the user says stop, thank you, thanks, that's all, never mind, goodbye or otherwise signals they are done.","parameters":{"type":"object","properties":{}}})JSON";
     f += ",\n" + memory::functionsJson();
     if (home::configured())
@@ -351,6 +355,7 @@ String instructions() {
              "say briefly what happened.";
     else
         s += " No smart home is connected yet: if asked, say Home Assistant can be added on the device's settings page.";
+    s += " " + sleepmode::describe();
     if (intercom::enabled()) {
         const String others = intercom::devices();
         s += " This device is called " + intercom::name() + ". " +
@@ -390,6 +395,10 @@ String call(const String& name, const String& args, bool& end) {
     else if (name == "cancel_reminder") r = cancelReminder(a);
     else if (name == "get_calendar") r = getCalendar(a);
     else if (name == "home_assistant") r = result(home::command(a["command"] | ""));
+    else if (name == "sleep_mode") {
+        const String act = a["action"] | "status";
+        r = result(act == "start" ? sleepmode::start(a["until"] | "") : act == "stop" ? sleepmode::stop() : sleepmode::describe());
+    } else if (name == "device_info") r = result(deviceInfo ? deviceInfo() : String("Not available."));
     else if (name == "intercom_devices") {
         const String d = intercom::devices();
         r = result(d.length() ? "Online: " + d + "." : String("No other Grok Bots are online."));
@@ -493,6 +502,7 @@ void loop() {
         for (const ics::Event& e : calendar::events()) {
             if (e.allDay || e.start <= now || e.start - lead > now) continue;
             if (!meetingsAlerted.insert({e.uid, e.start}).second) continue;
+            if (sleepmode::asleep()) continue;  // sleep mode: no meeting alerts
             const long mins = (e.start - now + 59) / 60;
             String p = "(Sent by the device, not said by the user.) The user's calendar event \"" + String(e.title.c_str()) +
                        "\" starts in " + String(mins) + (mins == 1 ? " minute" : " minutes") + ", at " + clockText(e.start);
@@ -578,5 +588,6 @@ void ringFor(const String& shown) {
 }
 
 void setSpeaker(bool (*speak)(const String& prompt)) { speaker = speak; }
+void setDeviceInfo(String (*info)()) { deviceInfo = info; }
 
 }  // namespace assistant

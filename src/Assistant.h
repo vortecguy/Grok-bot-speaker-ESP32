@@ -33,5 +33,7 @@ void ringFor(const String& shown);
 // How the alarm gets Grok to say something: starts a conversation with the prompt, or adds it to the open one.
 // Returns false if it can't (muted, offline, Grok busy).
 void setSpeaker(bool (*speak)(const String& prompt));
+// What Grok's device_info tool answers with: the hardware, the firmware and how the device is doing.
+void setDeviceInfo(String (*info)());
 
 }  // namespace assistant

@@ -196,6 +196,10 @@ th,td{padding:5px 8px}
         <p>Say <span class="ex"><q>stop</q></span>, <span class="ex"><q>thank you</q></span>, <span class="ex"><q>that's all</q></span> or <span class="ex"><q>goodbye</q></span> and it stops listening at once. Or hold the talk button for 1 second.</p>
         <h3>What it remembers</h3>
         <p>Tell Grok something lasting, like <span class="ex"><q>remember that my dog is called Biscuit</q></span>, and it knows it in every later conversation. Ask <span class="ex"><q>what do you remember about me?</q></span> or say <span class="ex"><q>forget that</q></span>. To pick up where you left off, say <span class="ex"><q>let's continue our last conversation</q></span>. Both stay on the device until you erase them on the settings page.</p>
+        <h3>Sleep mode</h3>
+        <p>Say <span class="ex"><q>I'm going to bed</q></span>, or set the hours you sleep on the settings page. Until morning the speaker keeps quiet: no meeting alerts or update announcements, and the light stays off. Timers and reminders still ring. Say <span class="ex"><q>good morning</q></span> or tap the talk button to end it.</p>
+        <h3>About the speaker</h3>
+        <p>Ask <span class="ex"><q>what version are you running?</q></span>, <span class="ex"><q>how strong is your WiFi?</q></span> or <span class="ex"><q>when did you last restart?</q></span> and Grok reads the answer from the board.</p>
       </div>
       <div>
         <h3>The buttons</h3>
@@ -328,6 +332,7 @@ th,td{padding:5px 8px}
           <tr><td>Your town, for weather and local questions</td><td>None</td></tr>
           <tr><td>Time zone (POSIX), 24-hour clock</td><td>US Central, 12-hour</td></tr>
           <tr><td>Meeting warning</td><td>5 min</td></tr>
+          <tr><td>Sleep mode hours</td><td>None</td></tr>
           <tr><td>Let others drop in</td><td>On</td></tr>
         </tbody>
       </table>
@@ -362,6 +367,7 @@ th,td{padding:5px 8px}
       <p>Build it from source with PlatformIO and flash it over the board's USB port. Flashing a new version keeps the saved WiFi, keys and settings.</p>
       <p>If the board doesn't show up for flashing, hold BOOT, press RESET, then let go of BOOT.</p>
       <p><b>Updating over WiFi.</b> Once the speaker runs version 0.2.0 or later, open its settings page and choose <b>Update firmware</b>. It shows the version it runs and, when a newer release is out, a <b>Download and install</b> button. Or download <code>grokbot-speaker-&lt;version&gt;-update.bin</code> from the <a href="https://github.com/vortecguy/Grok-bot-speaker-ESP32/releases/latest">latest release</a> and pick it there. A wrong file is refused and changes nothing. Keep the speaker powered until it restarts; settings are kept.</p>
+      <p><b>Automatic updates.</b> On the same page, turn on automatic updates and pick an hour. The speaker checks once after starting and once a day, and installs a new version only when nothing is going on. It says &ldquo;I'm updating my software&rdquo; before and &ldquo;My software update is finished&rdquo; after, but never in sleep mode. A new version starts on trial: if it doesn't work within 10 minutes, the speaker goes back to the version before by itself.</p>
     </div>
     <div>
       <pre><code># build

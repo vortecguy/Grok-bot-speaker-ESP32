@@ -20,6 +20,8 @@ struct Config {
     bool bargeIn = true;           // talk over Grok to interrupt it (echo-cancelled microphone while it speaks)
     String calendarUrl;            // Google Calendar "secret address in iCal format"; empty = no calendar
     uint8_t meetingLeadMin = 5;    // announce meetings this many minutes before they start (0 = off)
+    int16_t sleepFrom = -1;        // sleep hours, minutes after midnight (local); -1 = none (see Sleep.h)
+    int16_t sleepTo = -1;
     String haUrl;                  // Home Assistant, e.g. http://homeassistant.local:8123; empty = none
     String haToken;                // Home Assistant long-lived access token
     String deviceName;             // for drop-in and announcements ("Kitchen"); empty = "Grok Bot" + id

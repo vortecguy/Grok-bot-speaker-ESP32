@@ -5,6 +5,7 @@
 #include <WiFiClientSecure.h>
 
 #include "Grok.h"
+#include "NetLock.h"
 #include "RootCAs.h"
 
 namespace calendar {
@@ -62,6 +63,7 @@ bool fetch() {
     const time_t now = time(nullptr);
     if (now < 1700000000) return false;  // no clock yet
     const uint32_t t0 = millis();
+    net::Guard g;  // one background HTTPS request at a time
     WiFiClientSecure tls;
     tls.setCACert(ROOT_CAS);  // calendar.google.com: Google Trust Services
     HTTPClient http;

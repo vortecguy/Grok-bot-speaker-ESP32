@@ -606,6 +606,7 @@ void run(void*) {
                 wake::setHearOverSpeaker(pending.bargeIn);
             }
             dropAudio = false;
+            endReq = false;  // an end() asked for while nothing was running is not for this conversation
             if (pending.chimes && pending.prompt.isEmpty() && !recordingNow) audio::chime(audio::Chime::Listen);
             setupSent = false;
             connect();

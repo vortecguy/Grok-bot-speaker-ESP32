@@ -20,12 +20,17 @@ enum class Id : uint8_t {
     TooBusy,
     ServiceError,
     MicOff,
+    UpdateStarting,
+    UpdateDone,
+    UpdateFailed,
+    WentBack,
     Count,
 };
 
 // From the loop: records the missing notices when canRecord (online, signed in, nothing else going on).
 void loop(bool canRecord, const String& apiKey, const String& voice);
 void say(Id id);                // plays the notice now (after anything already playing)
+bool recorded(Id id);           // its clip is on file (else say() plays the error tone)
 void sayFault(grok::Fault f);   // the notice for a failed conversation
 
 }  // namespace notices

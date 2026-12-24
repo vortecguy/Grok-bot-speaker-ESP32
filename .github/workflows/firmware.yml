@@ -1,11 +1,17 @@
 name: firmware
 
+# Every push and pull request: the firmware must build.
+# A pushed v* tag (git tag v0.3.0 && git push origin v0.3.0): builds the release files with tools/make-release.sh,
+# publishes them as a GitHub release, with docs/releases/<tag>.md as its notes, and then deploys the project site
+# (the user guide in docs/ plus the update feed, firmware/latest.json and the update file) to GitHub Pages, where the
+# speakers' update page and automatic updates read it.
+# A push to main that changes docs/ deploys the site again, with the latest release's feed.
+# Pages must be set to "GitHub Actions" in the repository's settings.
 on:
   push:
     branches: [main]
-    paths: ["src/**", "platformio.ini", "test/host/**", ".github/workflows/firmware.yml"]
+    tags: ["v*"]
   pull_request:
-    paths: ["src/**", "platformio.ini", "test/host/**", ".github/workflows/firmware.yml"]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +19,7 @@ permissions:
 
 jobs:
   build:
+    if: "!startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,3 +33,103 @@ jobs:
       - run: pip install platformio
       - run: make -C test/host
       - run: pio run -e s3audio
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio esptool==4.8.1
+      - id: make
+        run: |
+          tools/make-release.sh "$GITHUB_REF_NAME"
+          echo "dir=release/${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          PIO: pio
+          ESPTOOL: esptool.py
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          dir="release/$v"
+          gh release create "$GITHUB_REF_NAME" "$dir"/*.bin "$dir"/*.zip "$dir"/SHA256SUMS.txt \
+            --title "Grok Bot Speaker $v" --verify-tag --latest "$@"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.make.outputs.dir }}/site
+
+  # The guide changed on main: the same site with the latest release's feed.
+  docs:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.changed.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: changed
+        run: |
+          if git diff --quiet HEAD~1 HEAD -- docs tools/make-site.sh; then echo "docs=no" >> "$GITHUB_OUTPUT"
+          else echo "docs=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.changed.outputs.docs == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName -q .tagName)
+          v="${tag#v}"
+          mkdir -p latest
+          gh release download "$tag" --pattern "grokbot-speaker-$v-update.bin" --dir latest
+          tools/make-site.sh "latest/grokbot-speaker-$v-update.bin" "$v" site
+      - if: steps.changed.outputs.docs == 'yes'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  # Deploys whichever site was built: after the release is out, so the speakers never see a version that has no
+  # release.
+  # One deployment at a time; a queued one replaces an older queued one, which is fine: both carry the latest release.
+  pages:
+    needs: [release]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  pages-docs:
+    needs: [docs]
+    if: needs.docs.outputs.changed == 'yes'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
