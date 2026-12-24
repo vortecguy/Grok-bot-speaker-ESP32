@@ -14,7 +14,7 @@ and drops in on the other Grok Bots in the home. You can talk over Grok to inter
 > **For educational purposes only.** Grok Bot is a personal hobby project shared so others can learn from it. It is
 > not a product and is **not supported in any way**: no help, fixes, updates or warranty. Use it at your own risk,
 > and never rely on it for medication, safety or emergency alerts. Not affiliated with or endorsed by xAI, X,
-> Waveshare, Tuya, Smart Life, Google or Amazon.
+> Waveshare, Home Assistant, Tuya, Smart Life, Google or Amazon.
 
 Status: **0.1.0, running on the board** (December 2026).
 
@@ -51,7 +51,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | Timers | "Set a 5 minute timer for eggs". When one finishes: the light flashes and it beeps, then Grok says "Your eggs timer is done", then two rounds of beeps with the mic open, and again, for up to 5 minutes. "Stop" or "thank you", a tap, or "Hey Grok" silences it. Kept in RAM. |
 | Reminders | "Remind me at 3 pm tomorrow to call the plumber" / "in 20 minutes". Kept in NVS; Grok announces them when due. |
 | Calendar | The Google Calendar "secret address in iCal format", pasted on the settings page. Read every 10 minutes (`src/Ics.*`, `src/Calendar.*`); Grok announces meetings `lead` minutes before (default 5) and answers "what's on my calendar". |
-| Smart home | **Smart Life / Tuya cloud:** a cloud project on platform.tuya.com with the Smart Life app linked; paste its Access ID and Secret on the settings page (`src/Tuya.*`). **Or Home Assistant:** URL + long-lived token; commands go to HA's conversation API (Assist). |
+| Smart home | **Home Assistant:** its address and a long-lived token on the settings page; Grok's `home_assistant` tool sends the request to HA's conversation API (Assist), which controls the devices exposed to it. Smart Life / Tuya devices come in through HA's Tuya integration (Smart Life QR login, no device limit). The direct Tuya cloud connection was removed in 0.2.1: Tuya's cloud projects allow only 10 devices; the update erases any Tuya keys a speaker still holds. |
 | Web search | xAI's `web_search` and `x_search` tools, on by default. |
 | Location | "Your town" on the settings page (e.g. Dallas, Texas) is given to Grok in every conversation, for weather and local questions. |
 | Memory | Each conversation with xAI starts from nothing, so the device keeps what should carry over (`src/Memory.*`, LittleFS on the `spiffs` partition). **Facts:** "remember that my dog is called Biscuit", or anything lasting you mention; Grok saves a short note with its `remember` tool and is given the notes at the start of every conversation (up to 40). "What do you remember about me?", "forget that". **The last conversation:** its transcript is kept, and read by Grok only when you ask to continue it ("let's continue our last conversation"). "Erase what Grok remembers" on the settings page deletes both. |
@@ -87,7 +87,6 @@ Status: **0.1.0, running on the board** (December 2026).
 | `src/Memory.*` | Saved facts and the last conversation's transcript (LittleFS), and the remember / forget / recall tools |
 | `src/Notices.*` | Spoken reasons for failures, recorded once in Grok's voice and kept in LittleFS |
 | `src/Ics.*`, `src/Calendar.*` | iCalendar reader (RRULE, EXDATE, overrides; tested by `test/host/ics_test.cpp`) and the fetch task |
-| `src/Tuya.*` | Tuya cloud OpenAPI client (signed requests, token cache, device list, functions, commands) |
 | `src/Home.*` | Home Assistant conversation API client |
 | `src/Firmware.*`, `include/FirmwareHtml.h` | The update page (/firmware): checks the project site for a newer release, installs it or a picked file, refuses files that aren't this speaker's firmware |
 | `src/Music.*` | YouTube Music: the bridge calls behind Grok's music tools, and the task that streams raw PCM from the bridge into the music queue |
@@ -95,7 +94,7 @@ Status: **0.1.0, running on the board** (December 2026).
 | `deploy/talos/` | Kubernetes manifests for the bridge and its token server, and `add-account.sh` for each YouTube account's cookies |
 | `src/Intercom.*` | Drop-in and announcements on the local network: UDP discovery and calls, TCP announcements, AES-128-GCM with a key from the house code |
 | `src/Ws.*` | Our WebSocket client (replaces IDF 4.4's, which overflowed on xAI's long Cloudflare headers) |
-| `include/*CAs.h` | Root certificates for api.x.ai and Google Calendar, Let's Encrypt (Home Assistant over https), DigiCert (Tuya) |
+| `include/*CAs.h` | Root certificates for api.x.ai and Google Calendar, Let's Encrypt (Home Assistant over https) |
 | `lib/` | TFLite Micro, ESP-NN, micro frontend (wake word), SpeexDSP 1.2.1 (echo cancelling); see `lib/README.md` |
 | `tools/intercom/peer.py` | A computer as another Grok Bot, for testing drop-in and announcements with one board |
 | `tools/wake/` | Wake word training (`gen_grok.sh` + the shared microWakeWord pipeline) |
@@ -105,8 +104,8 @@ Status: **0.1.0, running on the board** (December 2026).
 
 ## Secrets
 
-None are in this repository or the firmware. The xAI key, WiFi, Tuya Access ID/Secret, calendar address, Home
-Assistant token, house code and music token are entered on the device's settings page and kept in its NVS flash.
+None are in this repository or the firmware. The xAI key, WiFi, calendar address, Home Assistant
+token, house code and music token are entered on the device's settings page and kept in its NVS flash.
 Saved facts and the last conversation's transcript stay in the device's flash too, and are only sent to xAI as
 part of a conversation. YouTube cookies live only in the cluster's `ytm-accounts` Secret (see `bridge/README.md`).
 

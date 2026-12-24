@@ -37,7 +37,6 @@
 #include "Notices.h"
 #include "Music.h"
 #include "RootCAs.h"
-#include "Tuya.h"
 #include "Wake.h"
 
 // 16 KB for loop(): TLS for the key check needs it.
@@ -87,19 +86,11 @@ WiFiManagerParameter pCalIntro(
 WiFiManagerParameter pCal("cal", "Calendar secret iCal address (blank keeps the saved one; - removes it)", "", 300,
                           "type='password'");
 WiFiManagerParameter pLead("lead", "Announce meetings this many minutes before (0 = off)", "", 2);
-WiFiManagerParameter pTuyaIntro(
-    "<hr><p><b>Smart Life:</b> from your cloud project on <a href='https://platform.tuya.com' target='_blank'>"
-    "platform.tuya.com</a> (with the Smart Life app account linked under <i>Devices</i>), copy the Access ID and "
-    "Access Secret from the project's <i>Overview</i>.</p>");
-WiFiManagerParameter pTuyaDc("tuyadc", "Data center: ue = Eastern America, us = Western America, eu = Central Europe, "
-                             "we = Western Europe, in = India, sg = Singapore", "", 4);
-WiFiManagerParameter pTuyaId("tuyaid", "Access ID / Client ID", "", 64);
-WiFiManagerParameter pTuyaSecret("tuyasec", "Access Secret / Client Secret (blank keeps the saved one; - removes it)",
-                                 "", 64, "type='password'");
 WiFiManagerParameter pHaIntro(
     "<hr><p><b>Smart home (Home Assistant):</b> the address you open Home Assistant at, and a long-lived access "
-    "token (your Home Assistant profile, <i>Security</i> tab, <i>Create token</i>). Smart Life devices come in "
-    "through Home Assistant's Tuya integration; expose them to Assist under Settings &gt; Voice assistants.</p>");
+    "token (your Home Assistant profile, <i>Security</i> tab, <i>Create token</i>). Grok controls the devices "
+    "exposed to Assist (Settings &gt; Voice assistants &gt; Expose); Smart Life devices come in through Home "
+    "Assistant's Tuya integration.</p>");
 WiFiManagerParameter pHaUrl("haurl", "Home Assistant address, e.g. http://homeassistant.local:8123", "", 100);
 WiFiManagerParameter pHaToken("hatok", "Home Assistant access token (blank keeps the saved one; - removes it)", "",
                               300, "type='password'");
@@ -142,9 +133,6 @@ void fillParams() {
     setNum(pH24, config.use24h);
     pCal.setValue("", pCal.getValueLength());  // secrets are never echoed into the page
     setNum(pLead, config.meetingLeadMin);
-    pTuyaDc.setValue(config.tuyaRegion.c_str(), pTuyaDc.getValueLength());
-    pTuyaId.setValue(config.tuyaId.c_str(), pTuyaId.getValueLength());
-    pTuyaSecret.setValue("", pTuyaSecret.getValueLength());
     pHaUrl.setValue(config.haUrl.c_str(), pHaUrl.getValueLength());
     pMusicUrl.setValue(config.musicUrl.c_str(), pMusicUrl.getValueLength());
     pMusicTok.setValue("", pMusicTok.getValueLength());
@@ -259,17 +247,6 @@ void onSaveParams() {
     if (cal == "-") config.calendarUrl = "";
     else if (cal.length()) config.calendarUrl = cal;
     config.meetingLeadMin = clampInt(pLead.getValue(), 0, 60, config.meetingLeadMin);
-    String dc = pTuyaDc.getValue();
-    dc.trim();
-    dc.toLowerCase();
-    if (dc.length()) config.tuyaRegion = dc;
-    String tuyaId = pTuyaId.getValue();
-    tuyaId.trim();
-    config.tuyaId = tuyaId;
-    String tuyaSec = pTuyaSecret.getValue();
-    tuyaSec.trim();
-    if (tuyaSec == "-") config.tuyaSecret = "";
-    else if (tuyaSec.length()) config.tuyaSecret = tuyaSec;
     String haUrl = pHaUrl.getValue();
     haUrl.trim();
     config.haUrl = haUrl;
@@ -298,7 +275,6 @@ void onSaveParams() {
     applyIntercom();
     calendar::setUrl(config.calendarUrl);
     home::configure(config.haUrl, config.haToken);
-    tuya::configure(config.tuyaRegion, config.tuyaId, config.tuyaSecret);
 
     audio::setVolume(config.volume);
     applyMic();
@@ -544,7 +520,7 @@ void updateLight() {
 
 }  // namespace
 
-// TLS buffers in PSRAM: each connection (xAI's WebSocket, Tuya, the calendar, Home Assistant) needs ~40 KB, and
+// TLS buffers in PSRAM: each connection (xAI's WebSocket, the calendar, Home Assistant over https) needs ~40 KB, and
 // two at once ran internal RAM out ("SSL - Memory allocation failed") and left it too fragmented for the next.
 // Small allocations stay internal, where they are faster.
 void* tlsCalloc(size_t n, size_t size) {
@@ -572,7 +548,6 @@ void setup() {
     applyMic();
     grok::begin();
     home::configure(config.haUrl, config.haToken);
-    tuya::configure(config.tuyaRegion, config.tuyaId, config.tuyaSecret);
     memory::begin();
     assistant::begin();
     assistant::setSpeaker(alarmSpeak);
@@ -600,7 +575,7 @@ void setup() {
     WiFi.setSleep(false);  // modem sleep adds latency to streamed audio
     fillParams();
     for (WiFiManagerParameter* p : {&pIntro, &pKey, &pSignOut, &pName, &pVoice, &pPersona, &pFollow, &pWake, &pChimes,
-                                    &pSearch, &pBarge, &pVol, &pLocation, &pForget, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pTuyaIntro, &pTuyaDc, &pTuyaId, &pTuyaSecret, &pHaIntro, &pHaUrl,
+                                    &pSearch, &pBarge, &pVol, &pLocation, &pForget, &pTz, &pH24, &pCalIntro, &pCal, &pLead, &pHaIntro, &pHaUrl,
                                     &pHaToken, &pIcIntro, &pDevName, &pHouse, &pDropIn, &pMusicIntro, &pMusicUrl, &pMusicTok}) {
         wm.addParameter(p);
     }

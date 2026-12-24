@@ -16,7 +16,6 @@
 #include "Intercom.h"
 #include "Memory.h"
 #include "Music.h"
-#include "Tuya.h"
 
 namespace assistant {
 namespace {
@@ -320,11 +319,6 @@ String functionsJson() {
 {"type":"function","name":"get_calendar","description":"Read the user's calendar (meetings and events) from the start of today.","parameters":{"type":"object","properties":{"days":{"type":"integer","description":"How many days, 1 (today) to 7"}}}},
 {"type":"function","name":"end_conversation","description":"End the conversation and stop listening. Call it when the user says stop, thank you, thanks, that's all, never mind, goodbye or otherwise signals they are done.","parameters":{"type":"object","properties":{}}})JSON";
     f += ",\n" + memory::functionsJson();
-    if (tuya::configured())
-        f += R"JSON(,
-{"type":"function","name":"smart_home_devices","description":"List the user's Smart Life devices with their current state (status codes and values, e.g. switch_led=true, bright_value_v2=500).","parameters":{"type":"object","properties":{}}},
-{"type":"function","name":"smart_home_functions","description":"What a Smart Life device can be set to: its command codes with types and value ranges. Use before setting brightness, colour, temperature or modes.","parameters":{"type":"object","properties":{"device":{"type":"string","description":"The device's name"}},"required":["device"]}},
-{"type":"function","name":"smart_home_control","description":"Send commands to a Smart Life device, e.g. turn it on or off ({code:'switch_led',value:'true'} for lights, 'switch_1' or 'switch' for plugs and switches), set brightness ('bright_value_v2', usually 10-1000). Values are strings: 'true', 'false', a number, or text.","parameters":{"type":"object","properties":{"device":{"type":"string","description":"The device's name"},"commands":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"value":{"type":"string"}},"required":["code","value"]}}},"required":["device","commands"]}})JSON";
     if (home::configured())
         f += R"JSON(,
 {"type":"function","name":"home_assistant","description":"Control or check the user's smart home devices (lights, plugs, switches, fans, thermostats, locks, covers, scenes) through Home Assistant. Pass one short plain-English command, e.g. 'turn off the kitchen lights', 'set the living room to 50 percent', 'is the garage door open'.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}})JSON";
@@ -352,14 +346,11 @@ String instructions() {
     } else {
         s += " The user's calendar isn't connected yet: if asked, say it can be added on the device's settings page.";
     }
-    if (tuya::configured())
-        s += " You control the user's Smart Life devices: call smart_home_devices to find a device's name, state and "
-             "codes, then smart_home_control. Confirm briefly what you did.";
-    else if (home::configured())
+    if (home::configured())
         s += " You control the user's smart home with home_assistant: pass their request as a short command and "
              "say briefly what happened.";
     else
-        s += " No smart home is connected yet: if asked, say Smart Life can be added on the device's settings page.";
+        s += " No smart home is connected yet: if asked, say Home Assistant can be added on the device's settings page.";
     if (intercom::enabled()) {
         const String others = intercom::devices();
         s += " This device is called " + intercom::name() + ". " +
@@ -398,13 +389,7 @@ String call(const String& name, const String& args, bool& end) {
     else if (name == "list_reminders") r = listReminders();
     else if (name == "cancel_reminder") r = cancelReminder(a);
     else if (name == "get_calendar") r = getCalendar(a);
-    else if (name == "smart_home_devices") r = result(tuya::devices());
-    else if (name == "smart_home_functions") r = result(tuya::functions(a["device"] | ""));
-    else if (name == "smart_home_control") {
-        String cmds;
-        serializeJson(a["commands"], cmds);
-        r = result(tuya::control(a["device"] | "", cmds));
-    } else if (name == "home_assistant") r = result(home::command(a["command"] | ""));
+    else if (name == "home_assistant") r = result(home::command(a["command"] | ""));
     else if (name == "intercom_devices") {
         const String d = intercom::devices();
         r = result(d.length() ? "Online: " + d + "." : String("No other Grok Bots are online."));

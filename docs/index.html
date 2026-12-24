@@ -266,24 +266,24 @@ th,td{padding:5px 8px}
 
 <section id="smarthome" class="band" style="background:var(--panel)">
   <div class="wrap">
-    <h2>Smart Life lights and plugs</h2>
-    <p class="intro">Grok talks to the same Tuya cloud the Smart Life app uses. It finds your devices by the names you gave them in the app, and checks what each one accepts (for example a dimmer's brightness range) before changing it.</p>
+    <h2>Smart home</h2>
+    <p class="intro">Grok controls your lights, plugs and other devices through <a href="https://www.home-assistant.io">Home Assistant</a>. Smart Life and Tuya devices come in through Home Assistant's Tuya integration, which signs in with the Smart Life app and has no device limit. Grok passes your request to Home Assistant's Assist, which knows each device's name and room.</p>
     <div class="cols">
       <ol class="steps">
-        <li><b>Create a Tuya cloud project.</b>Sign up at <a href="https://platform.tuya.com">platform.tuya.com</a>, then Cloud, Create Cloud Project, type Smart Home. Pick the data center for your app account's region (the app shows it under Me, Settings, Account and Security).</li>
-        <li><b>Link your Smart Life account.</b>In the project: Devices, Link App Account, Add App Account. Scan the QR code from the Smart Life app (Me, scan icon at the top). Use automatic linking.</li>
-        <li><b>Copy the Access ID and Access Secret</b> from the project's Overview page onto the device's settings page, with the data center code (for example <code>ue</code> for Eastern America).</li>
-        <li><b>Try it:</b> <q>Hey Grok, what lights are on?</q></li>
+        <li><b>Add your devices to Home Assistant.</b>For Smart Life: Settings, Devices &amp; services, Add integration, Tuya, then scan the QR code with the Smart Life app.</li>
+        <li><b>Expose them to Assist:</b> Settings, Voice assistants, Expose. Name them and put them in rooms the way you say them out loud.</li>
+        <li><b>Create a long-lived access token</b> on your Home Assistant profile page (Security tab).</li>
+        <li><b>On the speaker's settings page</b>, enter the address you open Home Assistant at (for example <code>http://192.168.1.20:8123</code>) and the token.</li>
+        <li><b>Try it:</b> <q>Hey Grok, turn off the kitchen light.</q></li>
       </ol>
       <div>
         <div class="card">
           <p class="ex"><q>Turn off the living room light.</q></p>
           <p class="ex"><q>Set the bedroom light to 50 percent.</q></p>
-          <p class="ex"><q>Turn on the entry light and the porch plug.</q></p>
-          <p class="ex"><q>Is the garage light on?</q></p>
+          <p class="ex"><q>Turn on the porch plug.</q></p>
+          <p class="ex"><q>Is the garage door open?</q></p>
         </div>
-        <p>Each command takes about 2 seconds. Tuya's free developer plan has to be extended from time to time on platform.tuya.com; when it lapses, commands stop working.</p>
-        <p><b>Home Assistant instead?</b> Enter its address and a long-lived access token on the settings page, and Grok passes commands to Home Assistant's Assist.</p>
+        <p>If Grok says Home Assistant didn't understand, use the device's name as Home Assistant shows it, and check that it is exposed to Assist.</p>
       </div>
     </div>
   </div>
@@ -348,7 +348,7 @@ th,td{padding:5px 8px}
         <tr><td>It hangs up before you finish</td><td>Raise Discussion mode on the settings page.</td></tr>
         <tr><td>The settings page doesn't open</td><td>Ask Grok for its address. The <code>.local</code> names need the phone or computer on the same WiFi; otherwise use the IP address Grok gives, or find <code>grokbot-…</code> in your router's list of devices.</td></tr>
         <tr><td>Meeting times are an hour off</td><td>Set the Time zone. Events made in another time zone are read as local time.</td></tr>
-        <tr><td>Smart home commands fail</td><td>Check the data center code, and that the Tuya developer plan hasn't lapsed.</td></tr>
+        <tr><td>Smart home commands fail</td><td>Check the Home Assistant address and token on the settings page, and that the device is exposed to Assist. Home Assistant's Assist debug view (Settings, Voice assistants) shows what the speaker sent.</td></tr>
         <tr><td>Moved house or changed WiFi</td><td>Hold the talk button for 6 seconds; the light blinks blue and the setup hotspot opens again.</td></tr>
       </tbody>
     </table>
@@ -379,8 +379,8 @@ pio device monitor</code></pre>
     <h2>For educational purposes only</h2>
     <p>Grok Bot is a personal, educational hobby project shared so others can learn from it. It is not a product and is <b>not supported in any way</b>: no help, fixes, updates or warranty of any kind. It is provided as is, and you use it entirely at your own risk.</p>
     <p>Do not rely on it for anything important. Timers, reminders and meeting alerts can be missed through power loss, WiFi or cloud outages, or bugs. Never use it for medication, safety or emergency alerts.</p>
-    <p>Conversations are sent to xAI's cloud and smart home commands to Tuya's, under your own accounts and their terms; you pay for any API usage. The wake word model is for non-commercial personal use.</p>
-    <p>Not affiliated with, endorsed by or sponsored by xAI, X, Waveshare, Tuya, Smart Life, Google or Amazon. Their names are used only to describe what this project works with.</p>
+    <p>Conversations are sent to xAI's cloud and smart home commands to your Home Assistant (and from there to the services it uses), under your own accounts and their terms; you pay for any API usage. The wake word model is for non-commercial personal use.</p>
+    <p>Not affiliated with, endorsed by or sponsored by xAI, X, Waveshare, Home Assistant, Tuya, Smart Life, Google or Amazon. Their names are used only to describe what this project works with.</p>
   </div>
 </footer>
 </body>

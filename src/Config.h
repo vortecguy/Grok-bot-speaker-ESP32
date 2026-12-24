@@ -20,9 +20,6 @@ struct Config {
     bool bargeIn = true;           // talk over Grok to interrupt it (echo-cancelled microphone while it speaks)
     String calendarUrl;            // Google Calendar "secret address in iCal format"; empty = no calendar
     uint8_t meetingLeadMin = 5;    // announce meetings this many minutes before they start (0 = off)
-    String tuyaRegion = "ue";      // Tuya data center: ue (Eastern America), us (Western America), eu, we, in, sg, cn
-    String tuyaId;                 // Tuya cloud project Access ID
-    String tuyaSecret;             // and Access Secret
     String haUrl;                  // Home Assistant, e.g. http://homeassistant.local:8123; empty = none
     String haToken;                // Home Assistant long-lived access token
     String deviceName;             // for drop-in and announcements ("Kitchen"); empty = "Grok Bot" + id

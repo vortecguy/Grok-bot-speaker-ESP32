@@ -1,8 +1,8 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "esp32s3": {
-    "file": "grokbot-speaker-0.2.0-update.bin",
-    "size": 1641744,
-    "sha256": "ef876c1bb14655cb048edfd6c1e2a39f29df0e3592f79738d4ab061b7541f12d"
+    "file": "grokbot-speaker-0.2.1-update.bin",
+    "size": 1617968,
+    "sha256": "66168edb79c007af2499412cc6e14c4d3f37727fd9b0bf258b8138f0e739ff41"
   }
 }
