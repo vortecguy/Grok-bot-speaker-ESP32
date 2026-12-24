@@ -82,8 +82,14 @@ jobs:
           fetch-depth: 2
       - id: changed
         run: |
+          v=$(sed -n 's/.*GROKBOT_VERSION=\\"\([^\\]*\)\\".*/\1/p' platformio.ini | head -1)
           if git diff --quiet HEAD~1 HEAD -- docs tools/make-site.sh; then echo "docs=no" >> "$GITHUB_OUTPUT"
+          # A release commit: its tag's run deploys the site. Deploying here too, from the same commit, left Pages
+          # serving this older copy (the feed without the new release).
+          elif ! gh release view "v$v" >/dev/null 2>&1; then echo "docs=no" >> "$GITHUB_OUTPUT"
           else echo "docs=yes" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - if: steps.changed.outputs.docs == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
