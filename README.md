@@ -6,17 +6,17 @@ A screenless "Hey Grok" smart speaker on the Waveshare **ESP32-S3-AUDIO-Board** 
 ES7210 microphone ADC with two mics, 7 RGB LEDs, keys). A button to talk and a light take the place of the
 [display edition](https://github.com/vortecguy/Grok-bot-ESP32)'s touch screen. Grok runs in xAI's cloud over its
 realtime voice API; the wake word and the echo cancelling run on the device. It answers questions (with web and X
-search), sets cooking timers, keeps reminders, announces calendar meetings, controls Smart Life lights and plugs,
-and drops in on the other Grok Bots in the home. You can talk over Grok to interrupt it.
+search), sets cooking timers, keeps reminders, announces calendar meetings, controls lights and plugs through Home
+Assistant, and drops in on the other Grok Bots in the home. You can talk over Grok to interrupt it.
 
 <p><img src="docs/img/light_states.svg" width="600" alt="The status light's nine states"></p>
 
 > **For educational purposes only.** Grok Bot is a personal hobby project shared so others can learn from it. It is
 > not a product and is **not supported in any way**: no help, fixes, updates or warranty. Use it at your own risk,
 > and never rely on it for medication, safety or emergency alerts. Not affiliated with or endorsed by xAI, X,
-> Waveshare, Home Assistant, Tuya, Smart Life, Google or Amazon.
+> Waveshare, Home Assistant, Tuya, Smart Life or Google (YouTube).
 
-Status: **0.1.0, running on the board** (December 2026).
+Status: **0.3.0** (December 2026).
 
 ## Buttons and light
 
@@ -62,6 +62,18 @@ Status: **0.1.0, running on the board** (December 2026).
 | YouTube Music | "Play my liked songs", "play Hello by Adele", "play some Taylor Swift", "next song", "pause the music". Each speaker plays from its own YouTube Music account through the bridge in `bridge/`, which runs on the home Talos cluster (`deploy/talos/`); see `bridge/README.md`. Music pauses while Grok talks, during alarms, drop-ins and recordings, and carries on afterwards; chimes and announcements play over it. Set the bridge address and the speaker's token on the settings page. |
 | Drop-in, announcements | "Drop in on Kitchen" / "Make an announcement", with any Grok Bot on the network that has the same house code, display units included (intercom protocol version 1, UDP/TCP port 47820). |
 | Several units in earshot | When two or more Grok Bots with the same house code hear one "Hey Grok", the one that heard you best answers and the others stay quiet. Each compares your voice against its own background noise, so speakers and display units are judged alike. It takes about 0.3 s, and only when other units are online. A unit whose timer is ringing always takes it. Test with one board: `contend` in `tools/intercom/peer.py`. |
+
+## What goes to xAI
+
+Grok runs in xAI's cloud, so a conversation goes there. The rest stays in the home or goes only to the services you
+set up.
+
+| | What |
+|---|---|
+| Goes to xAI | Your voice, from "Hey Grok" or a tap until the conversation ends (including the follow-up window). With each conversation, Grok's instructions: the date and time, your town, the speaker's address and the facts it remembers. The last conversation's transcript, only when you ask to continue it. Calendar events, reminders and timers, when you ask about them or one is announced. What the tools Grok calls return (device info, Home Assistant's reply, the song playing). |
+| Stays on the device | The microphone until the wake word: "Hey Grok" is detected on the board, and nothing is sent before it. Echo cancelling. The spoken error messages (recorded once in Grok's voice, then played from flash). Saved facts and the last transcript are kept in flash and sent only as above. |
+| Stays on your network | Drop-in calls and announcements (encrypted with the house code), and which unit answers when several hear you. |
+| Goes to your other services | Smart home requests to your Home Assistant (and from there to the services it uses), music requests to your bridge and from there to YouTube Music, and the calendar read from Google. |
 
 ## Settings page
 

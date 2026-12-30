@@ -125,7 +125,7 @@ th,td{padding:4px 8px}
 <header class="flyer band">
   <div class="wrap">
     <h1>Grok <span>Bot</span> Speaker</h1>
-    <p class="lede">A <q>Hey Grok</q> smart speaker you build yourself on a small ESP32-S3 audio board. No screen: a button to talk and a light that shows what Grok is doing. Ask questions, set kitchen timers, get reminders and meeting alerts, and switch your Smart Life lights, all by voice.</p>
+    <p class="lede">A <q>Hey Grok</q> smart speaker you build yourself on a small ESP32-S3 audio board. No screen: a button to talk and a light that shows what Grok is doing. Ask questions, set kitchen timers, get reminders and meeting alerts, and switch your lights through Home Assistant, all by voice.</p>
     <div class="stage">
       <div class="device" aria-label="The status light while Grok answers">
         <div class="glass"><img src="img/light_speaking.svg" alt="The ring of lights glowing orange while Grok answers" width="120" height="120"></div>
@@ -197,6 +197,8 @@ th,td{padding:4px 8px}
         <p>Say <span class="ex"><q>stop</q></span>, <span class="ex"><q>thank you</q></span>, <span class="ex"><q>that's all</q></span> or <span class="ex"><q>goodbye</q></span> and it stops listening at once. Or hold the talk button for 1 second.</p>
         <h3>What it remembers</h3>
         <p>Tell Grok something lasting, like <span class="ex"><q>remember that my dog is called Biscuit</q></span>, and it knows it in every later conversation. Ask <span class="ex"><q>what do you remember about me?</q></span> or say <span class="ex"><q>forget that</q></span>. To pick up where you left off, say <span class="ex"><q>let's continue our last conversation</q></span>. Both stay on the device until you erase them on the settings page.</p>
+        <h3>What goes to xAI</h3>
+        <p>The wake word is heard on the speaker itself: nothing goes to xAI's cloud until you say <span class="ex"><q>Hey Grok</q></span> or tap, and the microphone stops sending when the conversation ends. With each conversation Grok is given the date and time, your town and the facts it remembers. Your calendar, reminders and timers reach it when you ask or one is announced. Drop-ins stay in your home.</p>
         <h3>Sleep mode</h3>
         <p>Say <span class="ex"><q>I'm going to bed</q></span>, or set the hours you sleep on the settings page. Until morning the speaker keeps quiet: no meeting alerts or update announcements, and the light stays off. Timers and reminders still ring. Say <span class="ex"><q>good morning</q></span> or tap the talk button to end it.</p>
         <h3>About the speaker</h3>
@@ -387,8 +389,8 @@ pio device monitor</code></pre>
     <h2>For educational purposes only</h2>
     <p>Grok Bot is a personal, educational hobby project shared so others can learn from it. It is not a product and is <b>not supported in any way</b>: no help, fixes, updates or warranty of any kind. It is provided as is, and you use it entirely at your own risk.</p>
     <p>Do not rely on it for anything important. Timers, reminders and meeting alerts can be missed through power loss, WiFi or cloud outages, or bugs. Never use it for medication, safety or emergency alerts.</p>
-    <p>Conversations are sent to xAI's cloud and smart home commands to your Home Assistant (and from there to the services it uses), under your own accounts and their terms; you pay for any API usage. The wake word model is for non-commercial personal use.</p>
-    <p>Not affiliated with, endorsed by or sponsored by xAI, X, Waveshare, Home Assistant, Tuya, Smart Life, Google or Amazon. Their names are used only to describe what this project works with.</p>
+    <p>Conversations are sent to xAI's cloud, smart home commands to your Home Assistant (and from there to the services it uses), and music requests through your bridge to YouTube Music, under your own accounts and their terms; you pay for any API usage. The wake word model is for non-commercial personal use.</p>
+    <p>Not affiliated with, endorsed by or sponsored by xAI, X, Waveshare, Home Assistant, Tuya, Smart Life or Google (YouTube). Their names are used only to describe what this project works with.</p>
   </div>
 </footer>
 </body>
